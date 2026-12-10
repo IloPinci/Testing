@@ -259,6 +259,8 @@ class ScenePerturbation:
         sphere_labels = [s.label for s in self.spheres]
         if sphere_labels:
             parts.append("spheres=" + "+".join(sphere_labels))
+        if self.instruction_override is not None:
+            parts.append(f"prompt={self.instruction_override!r}")
         return "_".join(parts) if parts else "nominal"
 
     @property
@@ -272,6 +274,7 @@ class ScenePerturbation:
         return {
             "cube_color": self.cube_color,
             "cube_position_preset": self.cube_position_preset,
+            "instruction_override": self.instruction_override,
             "spheres": [
                 {"label": s.label, "xy": list(s.xy), "radius": s.radius,
                  "collision": s.collision, "mass_kg": s.mass_kg}

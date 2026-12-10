@@ -79,7 +79,7 @@ def family(slug: str) -> str:
         return "object position"
     if slug.startswith("sph-"):
         return "distractors"
-    if slug.startswith("cube-"):
+    if slug.startswith(("cube-", "prompt-")):
         return "appearance"
     return "other"
 

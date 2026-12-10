@@ -34,7 +34,7 @@ fi
 if ! echo "$COMMON" | grep -q -- "--matched_eval_set"; then
     echo "[warn] \$COMMON has no --matched_eval_set: runs will NOT be paired across conditions."
 fi
-RUN_ROOT_TAG=$(echo "$COMMON" | grep -oP '(?<=--run_root )\S+' || true)
+RUN_ROOT_TAG=$(printf '%s\n' "$COMMON" | awk '{for(i=1;i<=NF;i++) if($i=="--run_root"){print $(i+1); exit}}')
 if [ -z "$RUN_ROOT_TAG" ]; then
     echo "[fatal] \$COMMON must contain --run_root <tag>."; exit 1
 fi
@@ -115,6 +115,10 @@ CONTROLS=(
     "no-ctx-gray|--blackout_mode no_context --blank_fill gray"
     "cube-blue|--cube_color blue"
     "cube-yellow|--cube_color yellow"
+    "cube-blue_prompt-red|--cube_color blue --prompt_color red"
+    "prompt-blue|--cube_color red --prompt_color blue"
+    "cube-blue-redprompt|--cube_color blue --instruction_override 'Pick up the red block and place it on the green target.'"
+    "cube-red-blueprompt|--cube_color red --instruction_override 'Pick up the blue block and place it on the green target.'"
 )
 
 case "$CONDITION_SET" in
@@ -140,7 +144,7 @@ run_one() {
     t1=$(date +%s); elapsed=$((t1 - t0))
     if [ $rc -eq 0 ]; then
         status="OK"; echo "   OK  (${elapsed}s)"
-    elif grep -q "already exists" "$log_file"; then
+    elif grep -q "Output CSV already exists" "$log_file"; then
         status="ALREADY_DONE"; echo "   = already done, skipped"
     else
         status="FAILED"; echo "   FAILED (exit $rc) -- see $log_file"; tail -15 "$log_file" | sed 's/^/     /'

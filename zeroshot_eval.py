@@ -68,7 +68,7 @@ import numpy as np
 import torch
 
 from scene_params import (
-    IMG_RES, DEFAULT_CUBE_COLOR, CUBE_COLORS,
+    IMG_RES, DEFAULT_CUBE_COLOR, CUBE_COLORS, language_instruction_for,
     CameraPerturbation, NOMINAL_PERTURBATION,
     ScenePerturbation, NOMINAL_SCENE,
     CUBE_POSITIONS, SPHERE_PRESETS, BLACKOUT_MODES, BLANK_FILLS, CAMERA_SLOT_SWAPS,
@@ -732,6 +732,10 @@ def parse_args(argv=None):
     p.add_argument("--tilt_deg", type=float, default=0.0)
     # scene perturbation
     p.add_argument("--cube_color", default=DEFAULT_CUBE_COLOR, choices=list(CUBE_COLORS.keys()))
+    p.add_argument("--prompt_color", default=None, choices=[None] + list(CUBE_COLORS.keys()),
+                   help="Use the canonical prompt for this color (decouples prompt from --cube_color).")
+    p.add_argument("--instruction_override", default=None,
+                   help="Exact language instruction string (overrides --cube_color / --prompt_color).")
     p.add_argument("--cube_pos", default=None, choices=[None] + list(CUBE_POSITIONS.keys()))
     p.add_argument("--spheres", default="none", choices=list(SPHERE_PRESETS.keys()))
     return p.parse_args(argv)
@@ -755,10 +759,16 @@ def main(argv=None):
         position_offset=tuple(args.pos_offset), tilt_target=args.tilt_target,
         tilt_deg=args.tilt_deg, blank_fill=args.blank_fill, camera_slots=args.camera_slots,
     )
+    override = args.instruction_override
+    if override is None and args.prompt_color is not None:
+        override = language_instruction_for(args.prompt_color)
+
     scene_perturbation = ScenePerturbation(
         cube_color=args.cube_color, cube_position_preset=args.cube_pos,
         spheres=SPHERE_PRESETS[args.spheres],
+        instruction_override=override,
     )
+    
     metric_cfg = MetricConfig(reach_radius=args.reach_radius, policy_dt=POLICY_DT)
 
     selected = parse_index_spec(args.episodes or "all", args.n)

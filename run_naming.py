@@ -144,7 +144,10 @@ def camera_perturbation_slug(perturbation) -> str:
 
 
 def scene_perturbation_slug(scene_perturbation) -> str:
-    """Short slug for a ScenePerturbation: cube color + position preset + spheres."""
+    """Short slug for a ScenePerturbation: cube color + position preset + spheres + prompt."""
+    import hashlib
+    from scene_params import CUBE_COLORS, language_instruction_for
+
     parts = []
     if scene_perturbation.cube_color != "red":
         parts.append(f"cube-{scene_perturbation.cube_color}")
@@ -159,11 +162,20 @@ def scene_perturbation_slug(scene_perturbation) -> str:
         if matched_preset is not None:
             parts.append(_SPHERE_SLUGS[matched_preset])
         else:
-            # Unrecognized / custom sphere combination — still short, just
-            # less pretty: sph-<n> plus a slug of the first label as a hint.
             n = len(scene_perturbation.spheres)
             hint = _slugify(scene_perturbation.spheres[0].label, max_len=10)
             parts.append(f"sph-{n}custom-{hint}")
+
+    override = getattr(scene_perturbation, "instruction_override", None)
+    if override is not None and override != language_instruction_for(scene_perturbation.cube_color):
+        color_match = next(
+            (c for c in CUBE_COLORS if language_instruction_for(c) == override), None
+        )
+        if color_match is not None:
+            parts.append(f"prompt-{color_match}")
+        else:
+            h = hashlib.sha256(override.encode()).hexdigest()[:6]
+            parts.append(f"prompt-{_slugify(override, max_len=12)}-{h}")
 
     return "_".join(parts)
 
