@@ -73,10 +73,10 @@ CUBE_POSITIONS: dict[str, dict] = {
     "far_right":      {"cube_xy": (0.30, -0.14), "target_xy": (0.15, -0.15)},
     # reach extremes
     "workspace_edge": {"cube_xy": (0.32,  0.00), "target_xy": (0.15, -0.15)},
-    # target relocated
-    "target_shift":   {"cube_xy": (0.25,  0.00), "target_xy": (0.05, -0.22)},
-    # cube already close to the target (tests placing without long carry)
-    "close_to_target":{"cube_xy": (0.17, -0.12), "target_xy": (0.15, -0.15)},
+    # target relocated (cube stays at nominal centre (0.24, 0.00))
+    "target_shift":   {"cube_xy": (0.24,  0.00), "target_xy": (0.05, -0.22)},
+    # cube close to target (~7.2 cm away, outside the 5 cm target_radius)
+    "close_to_target":{"cube_xy": (0.19, -0.09), "target_xy": (0.15, -0.15)},
 }
 
 # Backwards-compatibility alias used in some analysis scripts
