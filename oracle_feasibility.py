@@ -48,8 +48,18 @@ def main(argv=None):
 
     scene_p = ScenePerturbation(cube_color=a.cube_color, cube_position_preset=a.cube_pos,
                                 spheres=SPHERE_PRESETS[a.spheres])
-    pairs = json.loads(Path(a.matched_eval_set).read_text())["cube_target_pairs"]
+    
+    md = json.loads(Path(a.matched_eval_set).read_text())
+    pairs = md["cube_target_pairs"]
+    computed_hash = hashlib.sha256(
+        json.dumps(pairs, sort_keys=True).encode()
+    ).hexdigest()[:16]
+    if md.get("content_hash") and computed_hash != md["content_hash"]:
+        sys.exit(f"[error] {a.matched_eval_set} content_hash mismatch.")
+    if a.n > len(pairs):
+        sys.exit(f"[error] --n {a.n} exceeds the matched set's {len(pairs)} episodes.")
     spawns = ze.resolve_spawns(a.n, scene_p, pairs, seed=42)
+
     xml = a.xml or str((ze._script_dir / ".." / "so101_arm" / "so101_new_calib.xml").resolve())
     (scene, so101, cube, target_zone, spheres, _, _, _, th) = ze.build_scene(
         xml, NOMINAL_PERTURBATION, scene_p, with_witness=False, with_probe=False)
