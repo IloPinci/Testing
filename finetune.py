@@ -118,11 +118,14 @@ def read_generation_manifest(dataset_dir: Path) -> dict | None:
 
 def find_last_checkpoint(out_dir: Path) -> Path | None:
     """Return the pretrained_model dir of the last saved checkpoint."""
-    last = out_dir / "checkpoints" / "last" / "pretrained_model"
-    if last.exists():
-        return last
-    ckpt_dirs = sorted((out_dir / "checkpoints").glob("*/pretrained_model"))
-    return ckpt_dirs[-1] if ckpt_dirs else None
+    for base in (out_dir / "lerobot", out_dir):
+        last = base / "checkpoints" / "last" / "pretrained_model"
+        if last.exists():
+            return last
+        ckpt_dirs = sorted((base / "checkpoints").glob("*/pretrained_model"))
+        if ckpt_dirs:
+            return ckpt_dirs[-1]
+    return None
 
 
 def build_command(args, dataset_dir: Path) -> list[str]:
