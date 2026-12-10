@@ -375,7 +375,7 @@ def observe(training_cams: dict, perturbation: CameraPerturbation, blank_rng):
         if perturbation.camera_is_absent(key):
             images[key], status[role] = None, "absent"
         elif perturbation.camera_is_zeroed(key):
-            images[key] = perturbation.blank_for((IMG_RES[1], IMG_RES[0], 3), blank_rng)
+            images[key] = perturbation.blank_for((IMG_RES[0], IMG_RES[1], 3), blank_rng)
             status[role] = "blank"
         else:
                         images[key], status[role] = _render(training_cams[role], role == "wrist"), "ok"
@@ -437,14 +437,19 @@ def run_rollout(agent: SmolVLAAgent, scene, so101, cube, target_zone, training_c
         images = {}
         status = {}
         policy_looks = agent.needs_observation()
+        step_blank_rng = np.random.default_rng(1_000_000 * ep + step)
         if policy_looks or recording:
-            # Video-only frames draw "noise" blanks from a separate RNG so that
-            # recording an episode never changes what the policy receives.
             images, status = observe(training_cams, perturbation,
-                                     blank_rng if policy_looks else vis_rng)
+                                     step_blank_rng if policy_looks else vis_rng)
         probe_images = None
         if probe_cams is not None and agent.will_replan():
             probe_images = {key: _render(probe_cams[role], role == "wrist") for role, key in ROLES}
+            if step == 0 and images:
+                pixel_mad = {
+                    role: round(float(np.abs(images[key].astype(np.float32) -
+                                             probe_images[key].astype(np.float32)).mean()), 3)
+                    for role, key in ROLES if images.get(key) is not None
+                }
 
         qpos = _np(so101.get_dofs_position())
         action, info = agent.act(images, qpos[:6], probe_images)
@@ -768,7 +773,7 @@ def main(argv=None):
         spheres=SPHERE_PRESETS[args.spheres],
         instruction_override=override,
     )
-    
+
     metric_cfg = MetricConfig(reach_radius=args.reach_radius, policy_dt=POLICY_DT)
 
     selected = parse_index_spec(args.episodes or "all", args.n)
