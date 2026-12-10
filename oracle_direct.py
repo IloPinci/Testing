@@ -203,25 +203,21 @@ class SO101Oracle:
         ]
 
         prev_qpos = self.robot.get_dofs_position()
-        success   = False
 
-        # Execute each approach/carry segment; stop early if the block is placed
+        # Execute every approach, grasp, lift, and carry segment to completion
         for wp_pos, g_target, s_steps in zip(
                 waypoints[:-1], gripper_targets, self.cfg.settle_steps[:-1]):
-            prev_qpos, success = self._execute_segment(
+            prev_qpos, _ = self._execute_segment(
                 wp_pos, g_target, s_steps, prev_qpos,
                 cube, target_zone, table_height, check_sub_goals_fn,
                 self._subgoal_latch,
             )
-            if success:
-                break
 
-        # Final segment: move to release position and open gripper
-        if not success:
-            success = self._execute_release_segment(
-                waypoints[-1], self.cfg.settle_steps[-1], prev_qpos,
-                cube, target_zone, table_height, is_success_fn,
-            )
+        # Always execute the release segment so the gripper opens and settles
+        success = self._execute_release_segment(
+            waypoints[-1], self.cfg.settle_steps[-1], prev_qpos,
+            cube, target_zone, table_height, is_success_fn,
+        )
 
         # Last-chance success check after the gripper has fully opened
         if not success:
@@ -317,12 +313,10 @@ class SO101Oracle:
 
         # Move along the interpolated path
         for interp_qpos in interp_configs:
-            if _step(interp_qpos):
-                return interp_qpos, True
+            _step(interp_qpos)
         # Hold the final pose for settle_steps to let physics stabilise
         for _ in range(settle_steps):
-            if _step(target_qpos):
-                return target_qpos, True
+            _step(target_qpos)
         return target_qpos, False
 
     def _execute_release_segment(self, target_cart_pos, settle_steps,
