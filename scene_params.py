@@ -232,6 +232,7 @@ class ScenePerturbation:
     cube_color:             str                    = DEFAULT_CUBE_COLOR
     cube_position_preset:   Optional[str]          = None
     spheres:                List[SphereConfig]     = field(default_factory=list)
+    instruction_override:   Optional[str]          = None
 
     def __post_init__(self):
         if self.cube_color not in CUBE_COLORS:
@@ -262,6 +263,8 @@ class ScenePerturbation:
 
     @property
     def language_instruction(self) -> str:
+        if self.instruction_override is not None:
+            return self.instruction_override
         return language_instruction_for(self.cube_color)
 
     def as_dict(self) -> dict:
