@@ -235,11 +235,15 @@ def attach_cameras(
     top_pos_nom, top_look_nom = _top_nominal(table_height)
     top_offset = np.array(perturbation.position_offset_for("top"), dtype=float)
     top_pos    = top_pos_nom + top_offset
-    top_lookat = _apply_tilt(top_pos, top_pos_nom, top_look_nom,
-                              perturbation.tilt_deg_for("top"))
+    top_tilt   = perturbation.tilt_deg_for("top")
+    top_lookat = _apply_tilt(top_pos, top_pos_nom, top_look_nom, top_tilt)
+    # Top camera looks straight down along -Z; optical-axis roll rotates its up vector
+    top_theta  = np.radians(top_tilt)
+    top_up     = (-float(np.sin(top_theta)), float(np.cos(top_theta)), 0.0)
 
     top_cam = scene.add_camera(
-        res=IMG_RES, pos=tuple(top_pos), lookat=tuple(top_lookat), fov=65, GUI=False,
+        res=IMG_RES, pos=tuple(top_pos), lookat=tuple(top_lookat),
+        up=top_up, fov=65, GUI=False,
     )
 
     #   Wrist camera (attached to gripper link)                 
@@ -337,10 +341,10 @@ def attach_witness_cameras_with_robot(scene, so101, table_height: float) -> dict
 # ══════════════════════════════════════════════════════════════════════════════
 
 def _apply_tilt(cam_pos, nominal_cam_pos, nominal_lookat, tilt_deg):
-    """Rotate the lookat direction around world Z by tilt_deg degrees."""
-    if tilt_deg == 0.0:
-        return nominal_lookat.copy()
+    """Translate lookat rigidly with cam_pos, then rotate viewing ray around world Z."""
     look_vec = nominal_lookat - nominal_cam_pos
+    if tilt_deg == 0.0:
+        return cam_pos + look_vec
     theta    = np.radians(tilt_deg)
     c, s     = np.cos(theta), np.sin(theta)
     rot_z    = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
