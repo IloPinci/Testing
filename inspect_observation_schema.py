@@ -28,12 +28,18 @@ import torch
 from scene_params import BLACKOUT_MODES, is_camera_absent
 
 CONDITIONS_TO_CHECK = [
-    "none",             # nominal — all 3 tensors present, unmodified
-    "context_only",     # other 2 present but zeroed (blackout, not absent)
-    "no_top",            # top zeroed
-    "absent_top",        # top tensor OMITTED
-    "absent_wrist_top",  # two tensors OMITTED
-    "absent_all",         # all tensors OMITTED
+    "none",                         # nominal — all 3 tensors present, unmodified
+    "context_only",                 # other 2 present but zeroed (blackout, not absent)
+    "no_top",                       # top zeroed 
+    "no_wrist",
+    "no_context",
+    "absent_top",                   # top tensor OMITTED
+    "absent_wrist",
+    "absent_context",
+    "absent_wrist_top",
+    "absent_context_top",
+    "absent_wrist_context",
+    "absent_all",
 ]
 
 # Per-camera DISTINCT solid colours, not a shared all-zero image. Three
