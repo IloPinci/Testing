@@ -144,7 +144,7 @@ def build_command(args, dataset_dir: Path) -> list[str]:
         f"--dataset.root={dataset_dir}",      # ← local v3.0 root, skips Hub download
         f"--batch_size={args.batch_size}",
         f"--steps={args.steps}",
-        f"--output_dir={args.out_dir}",
+        f"--output_dir={Path(args.out_dir) / 'lerobot'}",
         f"--job_name=smolvla_genesis_finetune",
         f"--policy.device={device}",
         f"--save_freq={args.save_freq}",
