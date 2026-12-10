@@ -109,15 +109,41 @@ class Run:
         return np.array([default if r.get(name) is None else r[name] for r in self.records], dtype=float)
 
 
-def discover(root: Path, metric: str) -> dict:
+def discover(root: Path, metric: str, checkpoint_id: str | None = None) -> dict:
     runs = {}
-    for sp in sorted(root.glob("eval/k*/*/run_summary.json")):
-        r = Run(sp, metric)
-        runs[(r.k, r.slug)] = r
-    if not runs:
-        sys.exit(f"[error] no runs found under {root}/eval/k*/<slug>/run_summary.json")
-    return runs
+    patterns = ("eval/k*/*/run_summary.json", "eval/*/k*/*/run_summary.json")
+    found = [sp for pat in patterns for sp in sorted(root.glob(pat))]
+    if not found:
+        sys.exit(f"[error] no runs found under {root}/eval/[<checkpoint_id>/]k*/<slug>/run_summary.json")
 
+    seen_ckpts = set()
+    for sp in found:
+        r = Run(sp, metric)
+        # Legacy layout has 3 parts under eval/: ('k50', '<slug>', 'run_summary.json')
+        # Nested layout has 4 parts under eval/: ('<checkpoint_id>', 'k50', '<slug>', 'run_summary.json')
+        rel_parts = sp.relative_to(root / "eval").parts
+        dir_ckpt = rel_parts[0] if len(rel_parts) == 4 else None
+        ckpt_label = dir_ckpt or r.s.get("checkpoint_id") or "default"
+        seen_ckpts.add(ckpt_label)
+
+        if checkpoint_id is not None and checkpoint_id not in (dir_ckpt, r.s.get("checkpoint_id")):
+            continue
+
+        key = (r.k, r.slug)
+        if key in runs:
+            sys.exit(
+                f"[error] duplicate run for k={r.k}, condition={r.slug!r} across multiple "
+                f"checkpoints ({sorted(seen_ckpts)}). Pass --checkpoint_id <id> to analyze "
+                f"one checkpoint at a time."
+            )
+        runs[key] = r
+
+    if not runs:
+        sys.exit(
+            f"[error] no runs matched checkpoint_id={checkpoint_id!r} under {root}/eval/ "
+            f"(available: {sorted(seen_ckpts)})"
+        )
+    return runs
 
 def provenance(runs: dict, allow_mismatch: bool, out: Path) -> list[str]:
     lines, problems = [], []
@@ -706,6 +732,8 @@ def fig_shapley(rows, figdir):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run_root", required=True, help="e.g. runs/paper-v2")
+    ap.add_argument("--checkpoint_id", default=None,
+                    help="Filter to one checkpoint when eval/<checkpoint_id>/k*/ exists.")
     ap.add_argument("--metric", default="success",
                     help="CSV column used as the outcome (success = the run's --success_metric).")
     ap.add_argument("--ol", type=int, default=None, help="open-loop horizon (default: largest k)")
@@ -716,11 +744,11 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     root = Path(args.run_root)
-    out = root / "analysis"
+    out = (root / "analysis" / args.checkpoint_id) if args.checkpoint_id else (root / "analysis")
     figdir = out / "figures"
     figdir.mkdir(parents=True, exist_ok=True)
 
-    runs = discover(root, args.metric)
+    runs = discover(root, args.metric, checkpoint_id=args.checkpoint_id)
     ks = sorted({k for k, _ in runs})
     problems = provenance(runs, args.allow_mismatch, out / "provenance_report.txt")
 

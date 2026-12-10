@@ -80,15 +80,32 @@ def side_by_side(panels, stream, episode, out, tile_w, cols, crf):
     print(f"[ok] {out}  ({w.n} frames @ {fps} fps)")
 
 
-def gallery(root: Path, out: Path, stream: str):
-    manifests = sorted(root.glob("eval/k*/*/videos/manifest.json"))
+def gallery(root: Path, out: Path, stream: str, checkpoint_id: str | None = None):
+    patterns = ("eval/k*/*/videos/manifest.json", "eval/*/k*/*/videos/manifest.json")
+    manifests = [m for pat in patterns for m in sorted(root.glob(pat))]
     if not manifests:
-        sys.exit(f"[error] no video manifests under {root}/eval/k*/<slug>/videos/")
-    by_cond: dict[str, dict[int, dict]] = {}
+        sys.exit(f"[error] no video manifests under {root}/eval/[<checkpoint_id>/]k*/<slug>/videos/")
+
+    by_cond: dict[tuple[str, str], dict[int, dict]] = {}
+    ckpts_found = set()
     for m in manifests:
+        # Legacy: ('k50', '<slug>', 'videos', 'manifest.json') -> 4 parts under eval/
+        # Nested: ('<checkpoint_id>', 'k50', '<slug>', 'videos', 'manifest.json') -> 5 parts under eval/
+        rel_parts = m.relative_to(root / "eval").parts
+        dir_ckpt = rel_parts[0] if len(rel_parts) == 5 else None
         data = json.loads(m.read_text())
+        run_ckpt = (data.get("run") or {}).get("checkpoint_id")
+        if checkpoint_id is not None and checkpoint_id not in (dir_ckpt, run_ckpt):
+            continue
+        ckpt = dir_ckpt or run_ckpt or ""
+        ckpts_found.add(ckpt)
         k = int(m.parent.parent.parent.name.lstrip("k"))
-        by_cond.setdefault(m.parent.parent.name, {})[k] = {"dir": m.parent, "data": data}
+        slug = m.parent.parent.name
+        by_cond.setdefault((ckpt, slug), {})[k] = {"dir": m.parent, "data": data}
+
+    if not by_cond:
+        sys.exit(f"[error] no video manifests matched checkpoint_id={checkpoint_id!r}")
+
     out.parent.mkdir(parents=True, exist_ok=True)
     rel = lambda p: os.path.relpath(p, out.parent)
     parts = ["<!doctype html><meta charset='utf-8'><title>Rollout gallery</title>",
@@ -100,10 +117,12 @@ def gallery(root: Path, out: Path, stream: str):
              "small{color:#666}</style>",
              f"<h1>Rollout gallery</h1><p><small>{html.escape(str(root))} · stream: {stream} · "
              f"same episode index = same initial state in every condition</small></p>"]
-    for cond in sorted(by_cond, key=lambda c: (c != "nominal", c)):
-        parts.append(f"<h2>{html.escape(cond)}</h2>")
-        for k in sorted(by_cond[cond], reverse=True):
-            info = by_cond[cond][k]
+    multi_ckpt = len(ckpts_found) > 1
+    for ckpt, cond in sorted(by_cond, key=lambda key: (key[1] != "nominal", key[1], key[0])):
+        heading = f"{cond} [{ckpt}]" if (multi_ckpt and ckpt) else cond
+        parts.append(f"<h2>{html.escape(heading)}</h2>")
+        for k in sorted(by_cond[(ckpt, cond)], reverse=True):
+            info = by_cond[(ckpt, cond)][k]
             parts.append(f"<h3>k={k} {'(open loop)' if k >= 50 else '(closed loop)'}</h3><div class='row'>")
             for e in info["data"]["episodes"]:
                 f = e["files"].get(stream)
@@ -130,10 +149,11 @@ def main(argv=None):
     ap.add_argument("--tile_w", type=int, default=960)
     ap.add_argument("--crf", type=int, default=20)
     ap.add_argument("--gallery", default=None, help="campaign root, e.g. runs/paper-v2")
+    ap.add_argument("--checkpoint_id", default=None, help="optional checkpoint filter for --gallery")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     if a.gallery:
-        gallery(Path(a.gallery), Path(a.out), a.stream)
+        gallery(Path(a.gallery), Path(a.out), a.stream, checkpoint_id=a.checkpoint_id)
         return
     if not a.panel or a.episode is None:
         ap.error("need --panel (x2+) and --episode, or --gallery")

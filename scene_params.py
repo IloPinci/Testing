@@ -457,7 +457,7 @@ def apply_camera_blackout(
 
 
 # ══════════════════════════════════════════════════════════════════════════
-#!  CameraPerturbation - unchanged from v1, kept for full backwards compat
+#!  CameraPerturbation 
 # ══════════════════════════════════════════════════════════════════════════
 CameraTarget = Literal["context", "wrist", "top"]
 
@@ -477,7 +477,7 @@ class CameraPerturbation:
         Which camera to shift ("context", "wrist", or "top").
 
     position_offset : (dx, dy, dz) in metres
-        World-frame translation applied to the target camera.
+        World-frame translation for context/top; gripper-link-frame translation for wrist
 
     tilt_target : str or None
         Which camera to tilt.

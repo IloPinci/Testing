@@ -771,9 +771,16 @@ def main(argv=None):
     if args.out is not None:
         out_csv = Path(args.out)
     else:
-        paths = eval_paths(_run_root(args.run_root), slug, args.n_action_steps)
+        paths = eval_paths(
+            _run_root(args.run_root),
+            slug,
+            args.n_action_steps,
+            checkpoint_id=args.checkpoint_id,
+        )
         out_csv = (paths["dir"] / "replay" / "zeroshot.csv") if replay else paths["csv"]
-        print(f"[run_root] {args.run_root} -> k{args.n_action_steps}/{slug} -> {out_csv}")
+        prefix = f"{args.checkpoint_id}/" if args.checkpoint_id else ""
+        print(f"[run_root] {args.run_root} -> {prefix}k{args.n_action_steps}/{slug} -> {out_csv}")
+        
     out_dir = out_csv.parent
     video_root = out_dir / "videos"
     refuse_if_exists(out_csv, "Output CSV", args.overwrite)

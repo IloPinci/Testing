@@ -216,15 +216,11 @@ def horizon_dir_name(n_action_steps: int) -> str:
     return f"k{int(n_action_steps)}"
 
 
-def eval_paths(root: Path, slug: str, n_action_steps: int | None = None) -> dict:
-    """
-    Paths for one eval condition. With n_action_steps given, the layout is
-    runs/<tag>/eval/k<K>/<slug>/ so open-loop and closed-loop runs of the
-    same condition live side by side in ONE campaign (same matched set,
-    same code, same checkpoint) instead of in two differently-named roots.
-    Without it, the legacy runs/<tag>/eval/<slug>/ layout is returned.
-    """
+def eval_paths(root: Path, slug: str, n_action_steps: int | None = None,
+               checkpoint_id: str | None = None) -> dict:
     base = root / "eval"
+    if checkpoint_id:
+        base = base / _slugify(checkpoint_id, max_len=40)
     if n_action_steps is not None:
         base = base / horizon_dir_name(n_action_steps)
     cond_dir = base / slug
