@@ -34,6 +34,7 @@ import numpy as np
 import torch
 
 from scene_params import (
+    IMG_RES,
     language_instruction_for, DEFAULT_CUBE_COLOR,
     CameraPerturbation, NOMINAL_PERTURBATION,
     ScenePerturbation, NOMINAL_SCENE,
@@ -69,7 +70,7 @@ _ARM_DOFS    = np.arange(5)
 _GRIPPER_DOF = np.array([5])
 
 
-def make_features(img_h: int = 256, img_w: int = 256) -> dict:
+def make_features(img_h: int = IMG_RES[0], img_w: int = IMG_RES[1]) -> dict:
     """Build the LeRobot v3.0 features schema for this task."""
     features = {
         "observation.state": {
