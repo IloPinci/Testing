@@ -5,7 +5,6 @@ Run N rollouts of a SmolVLA checkpoint in the Genesis scene under one
 perturbation condition and one execution horizon, and record per-episode
 outcomes, sub-goal diagnostics, trajectories and (optionally) videos.
 
-What changed in protocol v2 (see docs/EXPERIMENT_PROTOCOL.md for the why)
 -------------------------------------------------------------------------
 SPEED
   * The policy only looks at the observation when it re-plans (every
@@ -434,7 +433,7 @@ def run_rollout(agent: SmolVLAAgent, scene, so101, cube, target_zone, training_c
     last_policy_view, last_grid = None, None
 
     for step in range(max_steps):
-        # ── Observation (rendered only when the policy will use it, or when recording)
+        #      Observation (rendered only when the policy will use it, or when recording)
         images = {}
         status = {}
         policy_looks = agent.needs_observation()
@@ -461,7 +460,7 @@ def run_rollout(agent: SmolVLAAgent, scene, so101, cube, target_zone, training_c
             last_policy_view = policy_strip({role: images[key] for role, key in ROLES}, status)
             recorder.add("policy/combined", last_policy_view, fps=1.0 / POLICY_DT)
 
-        # ── Execute the action for HOLD_STEPS simulator steps
+        #      Execute the action for HOLD_STEPS simulator steps
         arm_target, gripper_target = action[:5], np.array([action[5]])
         for _ in range(HOLD_STEPS):
             so101.control_dofs_position(arm_target, dofs_idx_local=ARM_DOFS)
@@ -481,7 +480,7 @@ def run_rollout(agent: SmolVLAAgent, scene, so101, cube, target_zone, training_c
                                            chips, replan=info["replanned"]),
                              fps=witness_fps)
 
-        # ── Sub-goals / termination
+        #      Sub-goals / termination
         jaw = _np(so101.get_link(JAW_LINK).get_pos())
         cube_p = _np(cube.get_pos())
         grip_q = float(_np(so101.get_dofs_position())[5])
@@ -766,7 +765,7 @@ def main(argv=None):
     video_eps = set(parse_index_spec(args.video_episodes, args.n)) & set(selected)
     replay = args.episodes is not None
 
-    # ── Output paths ────────────────────────────────────────────────────────
+    #      Output paths                                                                                                                 
     from run_naming import run_root as _run_root, condition_slug, eval_paths, refuse_if_exists
     slug = condition_slug(perturbation, scene_perturbation)
     if args.out is not None:
@@ -783,17 +782,45 @@ def main(argv=None):
         refuse_if_exists(video_root / "manifest.json", "Video manifest", args.overwrite)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # ── Initial states ──────────────────────────────────────────────────────
+    #      Initial states                                                                                                             
     matched_pairs, matched_info = None, None
     if args.matched_eval_set:
         md = json.loads(Path(args.matched_eval_set).read_text())
         matched_pairs = md["cube_target_pairs"]
+        computed_hash = hashlib.sha256(
+            json.dumps(matched_pairs, sort_keys=True).encode()
+        ).hexdigest()[:16]
+        if md.get("content_hash") and computed_hash != md["content_hash"]:
+            sys.exit(f"[error] {args.matched_eval_set} content_hash mismatch: "
+                     f"expected {md['content_hash']}, got {computed_hash}.")
+
+        # Guard against evaluating on the exact training spawn distribution
+        match_seed = md.get("generation_seed")
+        if match_seed is not None:
+            ds_seeds = {}
+            manifest_p = Path(args.dataset_dir) / "generation_manifest.json"
+            if manifest_p.exists():
+                ds_seeds[str(manifest_p)] = json.loads(manifest_p.read_text()).get("seed")
+            ckpt_p = Path(args.checkpoint)
+            if ckpt_p.exists():
+                for parent in ckpt_p.resolve().parents:
+                    ft_meta = parent / "finetune_run.json"
+                    if ft_meta.exists():
+                        ds_seeds[str(ft_meta)] = json.loads(ft_meta.read_text()).get("dataset_generation_seed")
+                        break
+            for src, ds_seed in ds_seeds.items():
+                if ds_seed is not None and int(ds_seed) == int(match_seed):
+                    sys.exit(f"[error] matched_eval_set generation_seed ({match_seed}) equals "
+                             f"dataset_generation_seed in {src}; eval spawns would duplicate "
+                             f"training spawns.")
+
         if args.n > len(matched_pairs):
             sys.exit(f"[error] --n {args.n} exceeds the matched set's {len(matched_pairs)} episodes.")
         if scene_perturbation.cube_position_preset is None:
-            matched_info = {"path": args.matched_eval_set, "content_hash": md.get("content_hash")}
+            matched_info = {"path": args.matched_eval_set, "content_hash": computed_hash}
         else:
             print(f"[warn] --matched_eval_set ignored: --cube_pos fixes every spawn.")
+
     spawn_source = ("preset" if scene_perturbation.cube_position_preset
                     else "matched" if matched_info else "random")
     if spawn_source == "random":
@@ -892,7 +919,7 @@ def main(argv=None):
         print(f"{ep:4d}  {res:>7}  {row['failure_mode']:<26} {row['steps']:>5}  "
               f"{row['n_replans']:>7}   ({ep_times[-1]:.1f}s)", flush=True)
 
-    # ── Completeness: never write a partial run under the final name ────────
+    #      Completeness: never write a partial run under the final name                 
     if len(records) != len(selected):
         sys.exit(f"[fatal] Recorded {len(records)} episodes, expected {len(selected)}. "
                  f"Partial results left in {partial_csv}.")
