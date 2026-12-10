@@ -429,6 +429,7 @@ def run_rollout(agent: SmolVLAAgent, scene, so101, cube, target_zone, training_c
 
     reason, steps, sim_step = "timeout", max_steps, 0
     n_replans, infer_ms, probe_divs, probe_grip = 0, [], [], []
+    pixel_mad = None
     vis_rng = np.random.default_rng(10_000 + ep)   # blanks drawn only for video frames
     last_policy_view, last_grid = None, None
 
@@ -508,7 +509,9 @@ def run_rollout(agent: SmolVLAAgent, scene, so101, cube, target_zone, training_c
         "steps": steps,
         "n_replans": n_replans,
         "infer_ms_mean": round(float(np.mean(infer_ms)), 2) if infer_ms else None,
-        "probe_div_mean": round(float(np.mean(probe_divs)), 5) if probe_divs else None,
+        "probe_div_mean":  round(float(np.mean(probe_divs)), 5) if probe_divs else None,
+        "probe_div_k3":    round(float(np.mean(probe_divs[:3])), 5) if probe_divs else None,
+        "pixel_mad_step0": json.dumps(pixel_mad) if pixel_mad is not None else None,
         "probe_div_first": round(float(probe_divs[0]), 5) if probe_divs else None,
         "probe_grip_div_mean": round(float(np.mean(probe_grip)), 5) if probe_grip else None,
     })
@@ -634,6 +637,10 @@ def build_run_summary(records, args, perturbation, scene_perturbation, csv_path,
         "placed_count": count("placed"),
         "mean_pss": round(float(np.mean([r["pss"] for r in records])), 6),
         "timing": timing,
+        "pixel_mad_step0": next(
+            (json.loads(r["pixel_mad_step0"]) for r in records if r.get("pixel_mad_step0")),
+            None,
+        ),
         "video_episodes": sorted(video_eps),
         "replay_check": replay_check,
     }
