@@ -297,7 +297,7 @@ def main():
         from run_naming import refuse_if_exists
         refuse_if_exists(out_dir, "Checkpoint/log directory", args.overwrite)
 
-    # ── Validate ──────────────────────────────────────────────────────────────
+    #    Validate            
     info = validate_dataset(dataset_dir)
     generation_manifest = read_generation_manifest(dataset_dir)
     provenance = collect_train_provenance(dataset_dir)
@@ -308,24 +308,49 @@ def main():
         print("[warn] icra/ has uncommitted changes: this checkpoint's code state "
               "cannot be reproduced from a commit.")
 
-    # ── Build command ─────────────────────────────────────────────────────────
+    #    Build command      
     cmd = build_command(args, dataset_dir)
 
-    print(f"\n── Training command ──────────────────────────────────────")
+    print(f"\n   Training command                                       ")
     print("  " + " \\\n    ".join(cmd))
-    print(f"─────────────────────────────────────────────────────────\n")
+    print(f"     \n")
 
 
-    # ── Launch ────────────────────────────────────────────────────────────────
+    #    Launch              
     print("[info] Launching lerobot-train …\n")
-    started_at_iso = datetime.now().isoformat()   # captured BEFORE the subprocess,
-    t0             = time.time()                   # so "started_at" in the JSON below
-                                                     # actually means what it says —
-                                                     # previously this was captured
-                                                     # AFTER proc.wait(), making every
-                                                     # run's logged start time land
-                                                     # seconds before its finish time
-                                                     # regardless of true duration.
+    started_at_iso = datetime.now().isoformat()
+    t0             = time.time()                  
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    final_path = out_dir / "finetune_run.json"
+
+    run_meta = {
+        "started_at":               started_at_iso,
+        "dataset_dir":              str(dataset_dir),
+        "repo_id":                  args.repo_id,
+        "out_dir":                  str(out_dir.resolve()),
+        "steps":                    args.steps,
+        "batch_size":               args.batch_size,
+        "save_freq":                args.save_freq,
+        "train_seed":               args.seed,
+        "train_seed_flag_rejected": False,
+        "dataset_generation_seed":  (generation_manifest or {}).get("seed"),
+        "dataset_generation_manifest_found": generation_manifest is not None,
+        "base_checkpoint":          "lerobot/smolvla_base",
+        "n_episodes":               info.get("total_episodes"),
+        "fps":                      info.get("fps"),
+        "dataset_version":          info.get("codebase_version"),
+        "wandb":                    args.wandb,
+        "command":                  " ".join(cmd),
+        "status":                   "running",
+        "finished_at":              None,
+        "return_code":              None,
+        "last_checkpoint":          None,
+        **provenance,
+    }
+    with open(final_path, "w") as f:
+        json.dump(run_meta, f, indent=2)
+
     proc = subprocess.Popen(
         cmd,
         stdout=subprocess.PIPE,
@@ -357,7 +382,7 @@ def main():
               f"seeded. Verify with `lerobot-train --help` before reporting "
               f"this as a controlled-seed run.")
 
-    # ── Write pending run metadata ────────────────────────────────────────────
+    #    Write pending run metadata                                             
     out_dir.mkdir(parents=True, exist_ok=True)
     run_meta = {
         "started_at":               started_at_iso,
@@ -385,29 +410,29 @@ def main():
     }
 
 
-    # ── Save log ──────────────────────────────────────────────────────────────
+    #    Save log            
     log_path = out_dir / "train_log.txt"
     with open(log_path, "w") as f:
         f.writelines(log_lines)
     print(f"\n[ok] Training log → {log_path}")
 
-    # ── Finalise metadata ─────────────────────────────────────────────────────
-    final_path = out_dir / "finetune_run.json"
+    #    Finalise metadata  
     last_ckpt = find_last_checkpoint(out_dir)
 
     run_meta.update({
-        "finished_at":     datetime.now().isoformat(),
-        "return_code":     proc.returncode,
-        "elapsed_seconds": round(elapsed, 1),
-        "status":          "ok" if proc.returncode == 0 else "failed",
-        "last_checkpoint": str(last_ckpt) if last_ckpt else None,
+        "train_seed_flag_rejected": seed_flag_rejected,
+        "finished_at":              datetime.now().isoformat(),
+        "return_code":              proc.returncode,
+        "elapsed_seconds":          round(elapsed, 1),
+        "status":                   "ok" if proc.returncode == 0 else "failed",
+        "last_checkpoint":          str(last_ckpt) if last_ckpt else None,
     })
     with open(final_path, "w") as f:
         json.dump(run_meta, f, indent=2)
 
-    # ── Summary ───────────────────────────────────────────────────────────────
+    #    Summary            
     status = "SUCCESS ✓" if proc.returncode == 0 else "FAILED ✗"
-    print(f"\n── Fine-tuning summary ───────────────────────────────────")
+    print(f"\n   Fine-tuning summary                                     ")
     print(f"  Status               : {status}")
     print(f"  Elapsed              : {elapsed / 60:.1f} min")
     print(f"  Train seed           : {args.seed}"
@@ -415,7 +440,7 @@ def main():
     print(f"  Dataset-gen seed     : {run_meta['dataset_generation_seed']}")
     print(f"  Last checkpoint      : {last_ckpt}")
     print(f"  Run metadata         : {final_path}")
-    print(f"─────────────────────────────────────────────────────────")
+    print(f"     ")
 
     if proc.returncode != 0:
         print(f"\n[error] Training failed (exit code {proc.returncode}).")
