@@ -47,12 +47,13 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from stats_analysis import (load_csv, wilson_ci, delta_ci_paired, delta_ci_unpaired,  # noqa: E402
-                            mcnemar_exact, holm, did_paired)
+                            mcnemar_exact, holm, did_paired,
+                            retention_ci, did_and_retention_paired)
 from episode_metrics import FAILURE_MODES  # noqa: E402
 
 # Settings that must be identical for two runs to be compared.
-MUST_MATCH = ("protocol_version", "outcome_code_hash", "max_steps", "metric_config",
-              "backend", "env_seed", "total_episodes")
+MUST_MATCH = ("protocol_version", "outcome_code_hash", "success_metric", "max_steps",
+              "metric_config", "backend", "env_seed", "total_episodes", "versions")
 FAMILY_ORDER = ["nominal", "camera availability", "token dropped", "slot routing", "camera pose",
                 "object position", "distractors", "appearance", "other"]
 FAMILY_COLORS = {"nominal": "#444444", "camera availability": "#1f77b4", "token dropped": "#17becf", 
@@ -84,6 +85,34 @@ def family(slug: str) -> str:
     return "other"
 
 
+MULTI_CAM_CONTROL_SLUGS = {
+    "ctx-only", "wrist-only", "top-only", "all-black",
+    "no-wrist-top", "no-context-top", "no-wrist-context",
+    "abs-wt", "abs-ct", "abs-cw", "abs-all",
+    "absent-wrist-top", "absent-context-top", "absent-wrist-context", "absent-all",
+}
+
+
+def holm_family(slug: str) -> str:
+    """
+    Split non-nominal tests into two pre-registered Holm families:
+      - 'primary': single-factor perturbations (single-cam blackout/absence,
+        pose tilts/shifts, cube color/position, distractor spheres).
+      - 'secondary': mechanistic & ablation controls (noise/gray fills,
+        slot swaps, decoupled prompt-color controls, 2+/3-cam ablations).
+    """
+    if slug == "nominal":
+        return "nominal"
+    if (
+        slug.endswith(("-noise", "-gray"))
+        or slug.startswith(("swap-", "prompt-"))
+        or "prompt" in slug
+        or slug in MULTI_CAM_CONTROL_SLUGS
+    ):
+        return "secondary"
+    return "primary"
+
+
 # ══════════════════════════════════════════════════════════════════════════
 #  Loading + provenance
 # ══════════════════════════════════════════════════════════════════════════
@@ -94,7 +123,7 @@ class Run:
         self.s = json.loads(summary_path.read_text())
         self.k = int(self.s.get("n_action_steps") or self.dir.parent.name.lstrip("k"))
         self.slug = self.dir.name
-        self.records = load_csv(self.dir / "zeroshot.csv", metric=metric)
+        self.records = load_csv(self.dir / "zeroshot.csv", metric=metric, require_v2=True)
         self.y = np.array([r["y"] for r in self.records], dtype=float)
         self.episodes = [r["episode"] for r in self.records]
         self.paired = self.s.get("spawn_source") == "matched"
@@ -145,33 +174,58 @@ def discover(root: Path, metric: str, checkpoint_id: str | None = None) -> dict:
         )
     return runs
 
-def provenance(runs: dict, allow_mismatch: bool, out: Path) -> list[str]:
+
+def provenance(runs: dict, allow_mismatch: bool, out: Path,
+               expected_slugs: list[str] | None = None) -> list[str]:
     lines, problems = [], []
     ref = next(iter(runs.values())).s
-    hashes = {r.s.get("matched_eval_set", {}).get("content_hash")
+    ks = sorted({k for k, _ in runs})
+    hashes = {(r.s.get("matched_eval_set") or {}).get("content_hash")
               for r in runs.values() if r.s.get("matched_eval_set")}
     ckpts = {json.dumps(r.s.get("checkpoint_fingerprint"), sort_keys=True) for r in runs.values()}
-    lines.append(f"runs: {len(runs)}   horizons: {sorted({k for k, _ in runs})}")
+    lines.append(f"runs: {len(runs)}   horizons: {ks}")
     lines.append(f"matched-set hashes: {sorted(h for h in hashes if h)}")
     lines.append(f"checkpoint fingerprints: {len(ckpts)} distinct")
+
+    if ref.get("protocol_version") != "2.0":
+        problems.append(f"expected protocol_version='2.0', got {ref.get('protocol_version')!r}")
     if len(hashes) > 1:
         problems.append(f"different matched eval sets in one campaign: {hashes}")
     if len(ckpts) > 1:
         problems.append("more than one checkpoint fingerprint; analyse per checkpoint "
                         "(or use a hierarchical analysis across seeds)")
+
+    # Campaign completeness checks: declared slugs + balanced grid across horizons
+    if expected_slugs:
+        for k in ks:
+            missing = [s for s in expected_slugs if (k, s) not in runs]
+            if missing:
+                problems.append(f"k={k}: missing expected condition(s): {missing}")
+    elif len(ks) > 1:
+        by_k = {k: {s for kk, s in runs if kk == k} for k in ks}
+        union_slugs = set().union(*by_k.values())
+        for k in ks:
+            missing = sorted(union_slugs - by_k[k])
+            if missing:
+                problems.append(f"k={k}: incomplete horizon grid, missing {missing}")
+
     for key, r in sorted(runs.items()):
         s = r.s
         lines.append(f"k={r.k:<3} {r.slug:<24} N={s.get('total_episodes'):<4} "
                      f"code={s.get('outcome_code_hash')} git={str(s.get('git_commit'))[:8]}"
                      f"{'+dirty' if s.get('git_dirty') else ''} spawn={s.get('spawn_source')} "
-                     f"backend={s.get('backend')}")
+                     f"metric={s.get('success_metric')} backend={s.get('backend')}")
         for m in MUST_MATCH:
             if json.dumps(s.get(m), sort_keys=True) != json.dumps(ref.get(m), sort_keys=True):
                 problems.append(f"k={r.k} {r.slug}: {m} = {s.get(m)!r} differs from {ref.get(m)!r}")
+        violations = s.get("consistency_violations") or {}
+        if any(int(v) > 0 for v in violations.values()):
+            problems.append(f"k={r.k} {r.slug}: metric consistency violations {violations}")
         if s.get("git_dirty"):
-            lines.append("      warning: produced from a dirty git tree")
+            problems.append(f"k={r.k} {r.slug}: produced from a dirty git tree")
         if s.get("spawn_source") == "random":
             problems.append(f"k={r.k} {r.slug}: no matched eval set (unpaired)")
+
     lines.append("")
     lines += ["PROBLEMS:"] + [f"  - {p}" for p in problems] if problems else ["provenance: OK"]
     out.write_text("\n".join(lines) + "\n")
@@ -180,7 +234,6 @@ def provenance(runs: dict, allow_mismatch: bool, out: Path) -> list[str]:
         sys.exit(f"[error] provenance problems (see {out}); fix them or pass --allow_mismatch "
                  f"and report the deviation in the paper.")
     return problems
-
 
 # ══════════════════════════════════════════════════════════════════════════
 #  Tables
@@ -207,23 +260,28 @@ def condition_table(runs: dict, metric: str) -> list[dict]:
                 v = r.col(name)
                 row[f"P_{name}"] = float(np.nanmean(v)) if not np.all(np.isnan(v)) else None
             row["violations"] = int(np.nansum(r.col("violation_grasp_without_reach", 0)))
+
             if nom is not None and slug != "nominal":
-                if _pair_ok(nom, r):
+                is_paired = _pair_ok(nom, r)
+                rpt, rlo, rhi = retention_ci(nom.y, r.y, paired=is_paired)
+                row.update(holm_family=holm_family(slug),
+                           retention=rpt, retention_lo=rlo, retention_hi=rhi)
+                if is_paired:
                     pt, dlo, dhi = delta_ci_paired(nom.y, r.y)
                     mc = mcnemar_exact(nom.y.astype(bool), r.y.astype(bool))
                     row.update(delta=pt, delta_lo=dlo, delta_hi=dhi, paired=True,
                                n01=mc["n01"], n10=mc["n10"], p=mc["p"])
                 else:
                     pt, dlo, dhi = delta_ci_unpaired(nom.y, r.y)
-                    # unpaired: Fisher-style exact test is the analogue; we use a
-                    # permutation-free normal approximation only as a fallback
                     row.update(delta=pt, delta_lo=dlo, delta_hi=dhi, paired=False,
                                p=_two_prop_p(nom.y, r.y))
             block.append(row)
-        tested = [r for r in block if r.get("p") is not None]
-        for r_, adj in zip(tested, holm([r["p"] for r in tested]) if tested else []):
-            r_["p_holm"] = adj
+        for fam_name in ("primary", "secondary"):
+            tested = [r for r in block if r.get("p") is not None and r.get("holm_family") == fam_name]
+            for r_, adj in zip(tested, holm([r["p"] for r in tested]) if tested else []):
+                r_["p_holm"] = adj
         rows += block
+        
     return rows
 
 
@@ -247,31 +305,48 @@ def ol_cl_table(runs: dict, k_ol: int, k_cl: int) -> list[dict]:
                    key=lambda s: (FAMILY_ORDER.index(family(s)), s))
     for slug in slugs:
         a, b = runs[(k_ol, slug)], runs[(k_cl, slug)]
-        row = {"condition": slug, "family": family(slug), f"TSR_k{k_ol}": a.tsr, f"TSR_k{k_cl}": b.tsr}
+        row = {"condition": slug, "family": family(slug), "holm_family": holm_family(slug),
+               f"TSR_k{k_ol}": a.tsr, f"TSR_k{k_cl}": b.tsr}
         if _pair_ok(a, b):
             pt, lo, hi = delta_ci_paired(a.y, b.y)
             mc = mcnemar_exact(a.y.astype(bool), b.y.astype(bool))
             row.update(delta_cl_minus_ol=pt, lo=lo, hi=hi, p=mc["p"])
         if (slug != "nominal" and nom_ol is not None and nom_cl is not None
                 and all(_pair_ok(nom_ol, x) for x in (a, nom_cl, b))):
-            d, dlo, dhi = did_paired(nom_ol.y, a.y, nom_cl.y, b.y)
-            row.update(drop_ol=a.tsr - nom_ol.tsr, drop_cl=b.tsr - nom_cl.tsr,
-                       did=d, did_lo=dlo, did_hi=dhi)
+            dr = did_and_retention_paired(nom_ol.y, a.y, nom_cl.y, b.y)
+            row.update(
+                drop_ol=a.tsr - nom_ol.tsr,
+                drop_cl=b.tsr - nom_cl.tsr,
+                did=dr["did_abs"]["point"],
+                did_lo=dr["did_abs"]["ci95"][0],
+                did_hi=dr["did_abs"]["ci95"][1],
+                ret_ol=dr["retention_a"]["point"],
+                ret_ol_lo=dr["retention_a"]["ci95"][0],
+                ret_ol_hi=dr["retention_a"]["ci95"][1],
+                ret_cl=dr["retention_b"]["point"],
+                ret_cl_lo=dr["retention_b"]["ci95"][0],
+                ret_cl_hi=dr["retention_b"]["ci95"][1],
+                did_ret=dr["did_retention"]["point"],
+                did_ret_lo=dr["did_retention"]["ci95"][0],
+                did_ret_hi=dr["did_retention"]["ci95"][1],
+            )
         rows.append(row)
-    tested = [r for r in rows if r.get("p") is not None]
-    for r_, adj in zip(tested, holm([r["p"] for r in tested]) if tested else []):
-        r_["p_holm"] = adj
+    for fam_name in ("nominal", "primary", "secondary"):
+        tested = [r for r in rows if r.get("p") is not None and r.get("holm_family") == fam_name]
+        for r_, adj in zip(tested, holm([r["p"] for r in tested]) if tested else []):
+            r_["p_holm"] = adj
     return rows
 
 
-CAMERA_SUBSETS = {"nominal": "cwt", "no-top": "cw", "no-wrist": "ct", "no-ctx": "wt",
+CAMERA_SUBSETS = {"nominal": "cwt", "no-top": "cw", "no-wrist": "ct",
+                  "no-ctx": "wt", "no-context": "wt",
                   "ctx-only": "c", "wrist-only": "w", "top-only": "t", "all-black": ""}
 
 
 def camera_shapley(runs: dict, k: int, n_boot: int = 2000, seed: int = 0):
     """Shapley value of each camera for TSR, from the 2^3 blanking factorial.
     Bootstrap CI resamples episode indices jointly across the 8 runs (paired)."""
-    sub = {CAMERA_SUBSETS[s]: runs[(k, s)] for s in CAMERA_SUBSETS if (k, s) in runs}
+    sub = {subset: runs[(k, s)] for s, subset in CAMERA_SUBSETS.items() if (k, s) in runs}
     if len(sub) != 8 or not all(_pair_ok(sub["cwt"], r) for r in sub.values()):
         return None
     Y = {key: r.y for key, r in sub.items()}
@@ -739,8 +814,12 @@ def main(argv=None):
     ap.add_argument("--ol", type=int, default=None, help="open-loop horizon (default: largest k)")
     ap.add_argument("--cl", type=int, default=None, help="closed-loop horizon (default: smallest k)")
     ap.add_argument("--paths_for", default=None, help="comma-separated slugs for fig9")
+    ap.add_argument("--expected_slugs", default=None,
+                    help="Optional comma-separated condition slugs that must exist at every horizon.")
     ap.add_argument("--allow_mismatch", action="store_true")
     ap.add_argument("--no_figures", action="store_true")
+
+    
     args = ap.parse_args(argv)
 
     root = Path(args.run_root)
@@ -750,7 +829,9 @@ def main(argv=None):
 
     runs = discover(root, args.metric, checkpoint_id=args.checkpoint_id)
     ks = sorted({k for k, _ in runs})
-    problems = provenance(runs, args.allow_mismatch, out / "provenance_report.txt")
+    expected_slugs = [s.strip() for s in args.expected_slugs.split(",") if s.strip()] if args.expected_slugs else None
+    problems = provenance(runs, args.allow_mismatch, out / "provenance_report.txt",
+                          expected_slugs=expected_slugs)
 
     rows = condition_table(runs, args.metric)
     write_table(rows, out / "table_conditions",
