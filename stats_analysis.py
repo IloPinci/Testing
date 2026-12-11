@@ -70,18 +70,30 @@ def _parse(v):
         return t
 
 
-def load_csv(path, metric: str = "success"):
+# After
+REQUIRED_V2_COLS = ("success_strict", "success_carry", "reached_raw", "grasped_raw", "failure_mode")
+
+
+def load_csv(path, metric: str = "success", require_v2: bool = False):
     """
     Load one zeroshot.csv. Every column is parsed (bool/int/float/str/None),
     so protocol-v2 columns (success_strict, failure_mode, t_grasp, ...) are
-    available; v1 CSVs still load. `metric` selects which column is exposed
-    as r["y"] (the outcome analysed by compare()). Rows are sorted by episode
-    so paired comparisons are index-aligned by episode id, not file order.
+    available; v1 CSVs still load unless require_v2=True. `metric` selects
+    which column is exposed as r["y"] (the outcome analysed by compare()).
+    Rows are sorted by episode so paired comparisons are index-aligned by
+    episode id, not file order.
     """
     records = []
     with open(path) as f:
         for row in csv.DictReader(f):
             r = {k: _parse(v) for k, v in row.items()}
+            if require_v2:
+                missing = [c for c in REQUIRED_V2_COLS if c not in r]
+                if missing:
+                    raise RuntimeError(
+                        f"{path} is missing protocol-v2 columns {missing}. "
+                        "Do not mix v1 and v2 runs."
+                    )
             if metric not in r:
                 raise KeyError(f"{path} has no column {metric!r} "
                                f"(protocol-v1 CSV? use metric='success').")
@@ -127,6 +139,38 @@ def _prop(values):
     c, n = int(sum(bool(v) for v in values)), len(values)
     return {"count": c, "rate": c / n, "ci95": wilson_ci(c, n)}
 
+def _v2_stage_metrics(records):
+    r_arr = [bool(r["reached_raw"]) for r in records]
+    g_arr = [bool(r["grasped_raw"]) for r in records]
+    s_arr = [bool(r["success_strict"]) for r in records]
+    n_reach = sum(r_arr)
+    n_grasp = sum(g_arr)
+    n_grasp_given_reach = sum(r and g for r, g in zip(r_arr, g_arr))
+    n_strict_given_grasp = sum(g and s for g, s in zip(g_arr, s_arr))
+    return {
+        "p_success_strict": _prop(s_arr),
+        "p_success_carry": _prop([r["success_carry"] for r in records]),
+        "p_reached_raw": _prop(r_arr),
+        "p_grasped_raw": _prop(g_arr),
+        "p_grasp_given_reach": {
+            "count": n_grasp_given_reach,
+            "denom": n_reach,
+            "rate": (n_grasp_given_reach / n_reach) if n_reach else float("nan"),
+            "ci95": wilson_ci(n_grasp_given_reach, n_reach) if n_reach else (0.0, 0.0),
+        },
+        "p_strict_given_grasp": {
+            "count": n_strict_given_grasp,
+            "denom": n_grasp,
+            "rate": (n_strict_given_grasp / n_grasp) if n_grasp else float("nan"),
+            "ci95": wilson_ci(n_strict_given_grasp, n_grasp) if n_grasp else (0.0, 0.0),
+        },
+        "failure_modes": {
+            m: sum(1 for r in records if r["failure_mode"] == m)
+            for m in dict.fromkeys(r["failure_mode"] for r in records)
+        },
+    }
+
+
 def decompose(records):
     n = len(records)
     reached = sum(r["reached"] for r in records)
@@ -137,13 +181,11 @@ def decompose(records):
     result = {
         "n": n,
         
-        **({"p_success_strict": _prop([r["success_strict"] for r in records]),
-            "p_success_carry": _prop([r["success_carry"] for r in records]),
-            "p_reached_raw": _prop([r["reached_raw"] for r in records]),
-            "p_grasped_raw": _prop([r["grasped_raw"] for r in records]),
-            "failure_modes": {m: sum(1 for r in records if r["failure_mode"] == m)
-                              for m in dict.fromkeys(r["failure_mode"] for r in records)}}
-           if "success_strict" in records[0] else {}),
+       **(
+            _v2_stage_metrics(records)
+            if records and "success_strict" in records[0]
+            else {}
+        ),
 
         "p_reached": {"count": reached, "rate": reached / n, "ci95": wilson_ci(reached, n)},
         "p_lifted":  {"count": lifted,  "rate": lifted  / n, "ci95": wilson_ci(lifted,  n)},
@@ -198,16 +240,34 @@ def decompose(records):
 
 def print_describe(result, label=""):
     print(f"\n{'='*60}\nDecomposed sub-goal probabilities{': ' + label if label else ''}  (N={result['n']})\n{'='*60}")
-    rows = [("p_reached", "P(reached)"), ("p_lifted", "P(lifted)"),
-            ("p_placed", "P(placed)"), ("tsr", "TSR")]
-    rows += [(k, n) for k, n in [("p_reached_raw", "P(reach,raw)"), ("p_grasped_raw", "P(grasp,raw)"),
-                                 ("p_success_carry", "TSR carry"), ("p_success_strict", "TSR strict")]
-             if k in result]
+    
+    if "p_success_strict" in result:
+        rows = [
+            ("p_reached_raw", "P(reach,raw)"),
+            ("p_grasped_raw", "P(grasp,raw)"),
+            ("p_success_strict", "TSR strict"),
+            ("p_success_carry", "TSR carry"),
+            ("p_reached", "P(reach,leg)"),
+            ("p_lifted", "P(lift,leg)"),
+            ("p_placed", "P(place,leg)"),
+        ]
+    else:
+        rows = [("p_reached", "P(reached)"), ("p_lifted", "P(lifted)"),
+                ("p_placed", "P(placed)"), ("tsr", "TSR")]
 
     for key, name in rows:
         d = result[key]
         lo, hi = d["ci95"]
-        print(f"  {name:<12} = {d['rate']:.1%}   95% Wilson CI [{lo:.3f}, {hi:.3f}]   (count {d['count']}/{result['n']})")
+        print(f"  {name:<14} = {d['rate']:.1%}   95% Wilson CI [{lo:.3f}, {hi:.3f}]   (count {d['count']}/{result['n']})")
+
+    for key, name in [("p_grasp_given_reach", "P(grasp|reach)"),
+                      ("p_strict_given_grasp", "P(strict|grasp)")]:
+        if key in result:
+            d = result[key]
+            lo, hi = d["ci95"]
+            rate_str = f"{d['rate']:.1%}" if d["denom"] > 0 else "  n/a"
+            print(f"  {name:<14} = {rate_str}   95% Wilson CI [{lo:.3f}, {hi:.3f}]   (count {d['count']}/{d['denom']})")
+
     m = result["mean_pss"]
     lo, hi = m["ci95_bootstrap"]
     print(f"  {'Mean PSS':<12} = {m['value']:.3f}  95% bootstrap CI [{lo:.3f}, {hi:.3f}]")
@@ -324,6 +384,68 @@ def did_paired(nom_a, pert_a, nom_b, pert_b, n_boot=10000, alpha=0.05, seed=0):
     return float(d.mean()), float(np.percentile(boot, 100 * alpha / 2)), \
         float(np.percentile(boot, 100 * (1 - alpha / 2)))
 
+def retention_ci(a, b, paired: bool = True, n_boot: int = 10000, alpha: float = 0.05,
+                 seed: int = 0, eps: float = 1e-6):
+    """Bootstrap CI for relative retention mean(b) / max(mean(a), eps)."""
+    a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    rng = np.random.default_rng(seed)
+    if paired:
+        assert len(a) == len(b), "paired retention requires equal-length arrays"
+        n = len(a)
+        idx = rng.integers(0, n, size=(n_boot, n))
+        boot_a = a[idx].mean(axis=1)
+        boot_b = b[idx].mean(axis=1)
+    else:
+        boot_a = a[rng.integers(0, len(a), size=(n_boot, len(a)))].mean(axis=1)
+        boot_b = b[rng.integers(0, len(b), size=(n_boot, len(b)))].mean(axis=1)
+    boot_ret = boot_b / np.maximum(boot_a, eps)
+    point = float(b.mean() / max(a.mean(), eps))
+    lo = float(np.percentile(boot_ret, 100 * alpha / 2))
+    hi = float(np.percentile(boot_ret, 100 * (1 - alpha / 2)))
+    return point, lo, hi
+
+
+def did_and_retention_paired(nom_a, pert_a, nom_b, pert_b, n_boot=10000, alpha=0.05,
+                             seed=0, eps=1e-6):
+    """
+    Paired horizon comparison (e.g. A = k=50, B = k=10) reporting both:
+      1. Absolute DiD: (pert_b - nom_b) - (pert_a - nom_a)
+      2. Relative Retention: R_k = TSR(pert_k) / max(TSR(nom_k), eps) and
+         Retention DiD = R_b - R_a (avoids ceiling compression when baselines differ).
+    """
+    arrs = [np.asarray(x, dtype=float) for x in (nom_a, pert_a, nom_b, pert_b)]
+    n = len(arrs[0])
+    assert all(len(x) == n for x in arrs), "DiD needs four index-aligned arrays"
+    na, pa, nb, pb = arrs
+
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, n, size=(n_boot, n))
+    b_na, b_pa = na[idx].mean(axis=1), pa[idx].mean(axis=1)
+    b_nb, b_pb = nb[idx].mean(axis=1), pb[idx].mean(axis=1)
+
+    b_did_abs = (b_pb - b_nb) - (b_pa - b_na)
+    b_ret_a = b_pa / np.maximum(b_na, eps)
+    b_ret_b = b_pb / np.maximum(b_nb, eps)
+    b_did_rel = b_ret_b - b_ret_a
+
+    ret_a = float(pa.mean() / max(na.mean(), eps))
+    ret_b = float(pb.mean() / max(nb.mean(), eps))
+    did_abs = float((pb.mean() - nb.mean()) - (pa.mean() - na.mean()))
+    did_rel = float(ret_b - ret_a)
+
+    ci = lambda v: [float(np.percentile(v, 100 * alpha / 2)),
+                    float(np.percentile(v, 100 * (1 - alpha / 2)))]
+    return {
+        "did_abs": {"point": did_abs, "ci95": ci(b_did_abs)},
+        "retention_a": {"point": ret_a, "ci95": ci(b_ret_a)},
+        "retention_b": {"point": ret_b, "ci95": ci(b_ret_b)},
+        "did_retention": {"point": did_rel, "ci95": ci(b_did_rel)},
+        "floor_warning_a": bool(na.mean() < 0.15),
+        "floor_warning_b": bool(nb.mean() < 0.15),
+        "ceiling_warning_a": bool(na.mean() > 0.90),
+        "ceiling_warning_b": bool(nb.mean() > 0.90),
+    }
+
 
 def cluster_bootstrap_mean(groups, n_boot=10000, alpha=0.05, seed=0):
     """
@@ -376,17 +498,33 @@ def compare(records_a, records_b, paired=False, metric="success"):
     if paired and [r["episode"] for r in records_a] != [r["episode"] for r in records_b]:
         raise ValueError("paired comparison needs the same episode ids in both runs")
 
-    out = {"paired": paired, "n_a": len(records_a), "n_b": len(records_b), "metric": metric}
-    for key in [metric, "reached", "lifted", "placed"]:
+    is_v2 = (
+        len(records_a) > 0 and len(records_b) > 0
+        and "reached_raw" in records_a[0] and "reached_raw" in records_b[0]
+    )
+    keys = [metric, "reached", "lifted", "placed"]
+    if is_v2:
+        for k in ("reached_raw", "grasped_raw", "success_strict", "success_carry"):
+            if k != metric:
+                keys.append(k)
+
+    out = {"paired": paired, "n_a": len(records_a), "n_b": len(records_b),
+           "metric": metric, "is_v2": is_v2}
+    for key in keys:
         a = _binary_array(records_a, key)
         b = _binary_array(records_b, key)
         point, lo, hi = fn(a, b)
         name = "success" if key == metric else key
         out[f"delta_{name}"] = {"point": point, "ci95": [lo, hi],
                                 "significant": not (lo <= 0 <= hi)}
+
+    a_succ = _binary_array(records_a, metric)
+    b_succ = _binary_array(records_b, metric)
+    r_pt, r_lo, r_hi = retention_ci(a_succ, b_succ, paired=paired)
+    out["retention_success"] = {"point": r_pt, "ci95": [r_lo, r_hi]}
+
     if paired:
-        out["delta_success"]["mcnemar"] = mcnemar_exact(
-            _binary_array(records_a, metric), _binary_array(records_b, metric))
+        out["delta_success"]["mcnemar"] = mcnemar_exact(a_succ, b_succ)
 
     pss_a = [r["pss"] for r in records_a]
     pss_b = [r["pss"] for r in records_b]
@@ -398,18 +536,38 @@ def compare(records_a, records_b, paired=False, metric="success"):
 def print_compare(out, label_a="A", label_b="B"):
     mode = "PAIRED (matched initial conditions)" if out["paired"] else "UNPAIRED (independent samples)"
     print(f"\n{'='*70}\nEffect size: {label_b} - {label_a}   [{mode}]\n{'='*70}")
-    print(f"  N_a={out['n_a']}  N_b={out['n_b']}")
-    for key, name in [("delta_success", "Delta TSR"), ("delta_reached", "Delta P(reached)"),
-                       ("delta_lifted", "Delta P(lifted)"), ("delta_placed", "Delta P(placed)"),
-                       ("delta_pss", "Delta mean PSS")]:
+    print(f"  N_a={out['n_a']}  N_b={out['n_b']}  (metric={out['metric']})")
+    if out.get("is_v2"):
+        rows = [
+            ("delta_success", f"Delta TSR ({out['metric']})"),
+            ("delta_reached_raw", "Delta P(reach,raw)"),
+            ("delta_grasped_raw", "Delta P(grasp,raw)"),
+            ("delta_success_strict", "Delta TSR (strict)"),
+            ("delta_success_carry", "Delta TSR (carry)"),
+            ("delta_pss", "Delta mean PSS"),
+        ]
+    else:
+        rows = [
+            ("delta_success", "Delta TSR"),
+            ("delta_reached", "Delta P(reached)"),
+            ("delta_lifted", "Delta P(lifted)"),
+            ("delta_placed", "Delta P(placed)"),
+            ("delta_pss", "Delta mean PSS"),
+        ]
+    for key, name in rows:
+        if key not in out:
+            continue
         d = out[key]
         lo, hi = d["ci95"]
         sig = "  <-- 95% CI excludes 0" if d["significant"] else ""
-        print(f"  {name:<20} = {d['point']:+.4f}   95% CI [{lo:+.4f}, {hi:+.4f}]{sig}")
+        print(f"  {name:<22} = {d['point']:+.4f}   95% CI [{lo:+.4f}, {hi:+.4f}]{sig}")
         if "mcnemar" in d:
             mc = d["mcnemar"]
-            print(f"  {'':<20}   exact McNemar: n01={mc['n01']} n10={mc['n10']} p={mc['p']:.3g}")
-
+            print(f"  {'':<22}   exact McNemar: n01={mc['n01']} n10={mc['n10']} p={mc['p']:.3g}")
+    if "retention_success" in out:
+        r = out["retention_success"]
+        lo, hi = r["ci95"]
+        print(f"  {'Retention (B / A)':<22} = {r['point']:.1%}   95% CI [{lo:.1%}, {hi:.1%}]")
 
 # ══════════════════════════════════════════════════════════════════════════
 
