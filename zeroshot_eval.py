@@ -315,15 +315,28 @@ def resolve_spawns(n: int, scene_perturbation: ScenePerturbation,
                    matched_pairs: list | None, seed: int):
     """
     Initial (cube_xy, target_xy) for episode indices 0..n-1. Computed up
-    front (identically to the old per-episode draws) so that running a
-    SUBSET of episodes (--episodes) reproduces the same initial states.
+    front so that running a SUBSET of episodes (--episodes) reproduces the
+    same initial states. When both matched_pairs and a cube_position_preset
+    are given, shifts the preset center by each episode's matched offset
+    from nominal so target variance and episode pairing are preserved.
     """
     rng = np.random.default_rng(seed)
+    nom_cube = np.array(CUBE_POSITIONS["nominal"]["cube_xy"], dtype=float)
+    nom_target = np.array(CUBE_POSITIONS["nominal"]["target_xy"], dtype=float)
     spawns = []
     for ep in range(n):
-        if matched_pairs is not None and scene_perturbation.cube_position_preset is None:
+        if matched_pairs is not None:
             p = matched_pairs[ep]
-            spawns.append((np.array(p["cube_xy"], float), np.array(p["target_xy"], float)))
+            m_cube = np.array(p["cube_xy"], dtype=float)
+            m_target = np.array(p["target_xy"], dtype=float)
+            if scene_perturbation.cube_position_preset is None:
+                spawns.append((m_cube, m_target))
+            else:
+                base_cube, base_target = scene_perturbation.resolve_spawn(rng)
+                spawns.append((
+                    base_cube + (m_cube - nom_cube),
+                    base_target + (m_target - nom_target),
+                ))
         else:
             spawns.append(scene_perturbation.resolve_spawn(rng))
     return spawns
@@ -855,13 +868,18 @@ def main(argv=None):
 
         if args.n > len(matched_pairs):
             sys.exit(f"[error] --n {args.n} exceeds the matched set's {len(matched_pairs)} episodes.")
-        if scene_perturbation.cube_position_preset is None:
-            matched_info = {"path": args.matched_eval_set, "content_hash": computed_hash}
-        else:
-            print(f"[warn] --matched_eval_set ignored: --cube_pos fixes every spawn.")
+        matched_info = {"path": args.matched_eval_set, "content_hash": computed_hash}
 
-    spawn_source = ("preset" if scene_perturbation.cube_position_preset
-                    else "matched" if matched_info else "random")
+    if matched_info and scene_perturbation.cube_position_preset:
+        spawn_source = "matched_preset"
+    elif scene_perturbation.cube_position_preset:
+        spawn_source = "preset"
+    elif matched_info:
+        spawn_source = "matched"
+    else:
+        spawn_source = "random"
+
+    
     if spawn_source == "random":
         print("[warn] No matched eval set: episodes are NOT paired with other conditions.")
     spawns = resolve_spawns(args.n, scene_perturbation, matched_pairs, args.seed)
