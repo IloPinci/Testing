@@ -613,9 +613,9 @@ def build_run_summary(records, args, perturbation, scene_perturbation, csv_path,
         "env_seed": args.seed,
         "n_action_steps": args.n_action_steps,
         "chunk_size": chunk_size,
-        # "open loop" here = one observation per full chunk. With demos of
-        # ~48 steps and chunk_size 50 this is effectively one look per episode.
-        "loop_mode": "open_loop" if args.n_action_steps >= chunk_size else "closed_loop",
+        # "chunk_open_loop" = full 50-step chunk executed before re-planning
+        # (up to 2 observations when max_steps=60).
+        "loop_mode": "chunk_open_loop" if args.n_action_steps >= chunk_size else "closed_loop",
         "backend": args.backend,
         "max_steps": args.max_steps,
         "success_metric": args.success_metric,
@@ -724,7 +724,7 @@ def parse_args(argv=None):
                    help="Actions executed per inference. REQUIRED (no silent default): "
                         "50 = open loop for chunk_size 50, 10 = closed loop at 1 Hz re-planning.")
     p.add_argument("--max_steps", type=int, default=60,
-                   help="Policy steps per episode (10 Hz). Demos are ~48 steps.")
+                   help="Policy steps per episode (10 Hz). Demos are ~48 steps; increase to 70-80 if closed-loop recovery needs more time.")
     p.add_argument("--backend", default="chunk", choices=["chunk", "select_action"])
     p.add_argument("--success_metric", default="strict", choices=["strict", "carry"],
                    help="Which criterion fills the `success` column (both are always logged).")

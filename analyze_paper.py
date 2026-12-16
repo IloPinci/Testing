@@ -437,7 +437,7 @@ def _k_style(ks):
 
 
 def _k_label(k, chunk=50):
-    return f"k={k} (open loop)" if k >= chunk else f"k={k} (closed loop)"
+    return f"k={k} (chunk open-loop)" if k >= chunk else f"k={k} (closed-loop)"
 
 
 def fig_tsr(rows, figdir, ks):

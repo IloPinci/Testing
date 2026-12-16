@@ -123,7 +123,7 @@ def gallery(root: Path, out: Path, stream: str, checkpoint_id: str | None = None
         parts.append(f"<h2>{html.escape(heading)}</h2>")
         for k in sorted(by_cond[(ckpt, cond)], reverse=True):
             info = by_cond[(ckpt, cond)][k]
-            parts.append(f"<h3>k={k} {'(open loop)' if k >= 50 else '(closed loop)'}</h3><div class='row'>")
+            parts.append(f"<h3>k={k} {'(chunk open-loop)' if k >= 50 else '(closed-loop)'}</h3><div class='row'>")
             for e in info["data"]["episodes"]:
                 f = e["files"].get(stream)
                 if not f:
