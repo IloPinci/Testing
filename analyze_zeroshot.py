@@ -23,7 +23,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 
-# ── paper style ──────────────────────────────────────────────────────────────
+#    paper style                                                               
 plt.rcParams.update({
     "font.family":      "sans-serif",
     "font.size":        11,
@@ -39,6 +39,21 @@ GREEN  = "#42d9a0"
 AMBER  = "#ffb347"
 PURPLE = "#c07dfa"
 RED    = "#ff6b6b"
+
+
+def guard_legacy_v1_only(target: str | Path) -> None:
+    """Refuse to run deprecated v1 (carry-success) analysis on v2.0 outputs."""
+    p = Path(target)
+    search_dir = p.parent if p.is_file() else p
+    for summary_path in search_dir.rglob("run_summary.json"):
+        data = json.loads(summary_path.read_text())
+        if data.get("protocol_version") == "2.0" or "tsr_strict" in data:
+            raise SystemExit(
+                f"[error] {summary_path} is a v2.0 run (strict release metric). "
+                "Legacy v1 scripts assume carry-success semantics and are deprecated; "
+                "use analyze_paper.py instead."
+            )
+    print("[WARN] Running LEGACY v1 analysis (TSR_carry). Do not use for paper tables.")
 
 
 def load_csv(path):

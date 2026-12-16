@@ -31,7 +31,7 @@ import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 from matplotlib.gridspec import GridSpec
 
-# ── Style ─────────────────────────────────────────────────────────────────────
+#      Style                                                                                                                                           
 plt.rcParams.update({
     "font.family":       "DejaVu Sans",
     "font.size":         11,
@@ -60,12 +60,26 @@ C_GRAY   = "#95A5A6"
 C_DARK   = "#2C3E50"
 
 
-# ══════════════════════════════════════════════════════════════════════════════
+def guard_legacy_v1_only(target: str | Path) -> None:
+    """Refuse to run deprecated v1 (carry-success) analysis on v2.0 outputs."""
+    p = Path(target)
+    search_dir = p.parent if p.is_file() else p
+    for summary_path in search_dir.rglob("run_summary.json"):
+        data = json.loads(summary_path.read_text())
+        if data.get("protocol_version") == "2.0" or "tsr_strict" in data:
+            raise SystemExit(
+                f"[error] {summary_path} is a v2.0 run (strict release metric). "
+                "Legacy v1 scripts assume carry-success semantics and are deprecated; "
+                "use analyze_paper.py instead."
+            )
+    print("[WARN] Running LEGACY v1 analysis (TSR_carry). Do not use for paper tables.")
+
+#                                                                                                                      
 #  Data registry  — maps condition label → CSV path
 #  Edit these paths if you stored files elsewhere.
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                                                                      
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                                                                      
 #  Data registry — built from the SAME CameraPerturbation / ScenePerturbation
 #  objects and the SAME condition_slug() function that zeroshot_eval.py uses
 #  to pick its --run_root-derived output path. This means the two scripts
@@ -75,7 +89,7 @@ C_DARK   = "#2C3E50"
 #
 #  Add a new perturbation to the sweep by adding one entry here; its CSV
 #  path is computed automatically from --results_root + its slug.
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                                                                      
 
 from scene_params import CameraPerturbation, ScenePerturbation, SPHERE_PRESETS, CUBE_POSITIONS
 from run_naming import condition_slug
@@ -103,36 +117,36 @@ CONDITION_SPECS = [
 
     ("Baseline\n(all cams)",        CP(),                                                     SP(), "baseline",   C_GREEN,  None),
 
-    # ── Single-camera-only ──────────────────────────────────────────────────
+    #      Single-camera-only                                                                                                     
     ("Context\nonly",               CP(blackout_mode="context_only"),                         SP(), "single_cam", C_BLUE,   None),
     ("Wrist\nonly",                 CP(blackout_mode="wrist_only"),                            SP(), "single_cam", C_AMBER,  None),
     ("Top\nonly",                   CP(blackout_mode="top_only"),                              SP(), "single_cam", C_PURPLE, None),
 
-    # ── Two-camera combos ───────────────────────────────────────────────────
+    #      Two-camera combos                                                                                                       
     ("No wrist\n(ctx+top)",         CP(blackout_mode="no_wrist"),                              SP(), "two_cam",    C_BLUE,   None),
     ("No top\n(ctx+wrist)",         CP(blackout_mode="no_top"),                                SP(), "two_cam",    C_TEAL,   None),
     ("No context\n(wrist+top)",     CP(blackout_mode="no_context"),                            SP(), "two_cam",    C_AMBER,  None),
 
-    # ── Absent (tensor dropped, not zeroed) ─────────────────────────────────
+    #      Absent (tensor dropped, not zeroed)                                                                   
     ("Absent top",                  CP(blackout_mode="absent_top"),                            SP(), "absent",     C_TEAL,   None),
     ("Absent\nwrist+top",           CP(blackout_mode="absent_wrist_top"),                       SP(), "absent",     C_RED,    None),
 
-    # ── S1 sensitivity sweep: wrist camera translation, both sides of nominal
+    #      S1 sensitivity sweep: wrist camera translation, both sides of nominal
     ("Wrist shift\n-3 cm",          CP(position_target="wrist", position_offset=(-0.03, 0, 0)), SP(), "cam_pos",    C_AMBER,  {"axis": "wrist_pos_cm",   "value": -3.0}),
     ("Wrist shift\n+1.5 cm",        CP(position_target="wrist", position_offset=(0.015, 0, 0)), SP(), "cam_pos",    C_AMBER,  {"axis": "wrist_pos_cm",   "value": 1.5}),
     ("Wrist shift\n+3 cm",          CP(position_target="wrist", position_offset=(0.03, 0, 0)),  SP(), "cam_pos",    C_AMBER,  {"axis": "wrist_pos_cm",   "value": 3.0}),
 
-    # ── S1 sensitivity sweep: wrist camera tilt, both sides of nominal ──────
+    #      S1 sensitivity sweep: wrist camera tilt, both sides of nominal             
     ("Wrist tilt\n-10 deg",         CP(tilt_target="wrist", tilt_deg=-10.0),                    SP(), "cam_tilt",   C_TEAL,   {"axis": "wrist_tilt_deg", "value": -10.0}),
     ("Wrist tilt\n+10 deg",         CP(tilt_target="wrist", tilt_deg=10.0),                      SP(), "cam_tilt",   C_TEAL,   {"axis": "wrist_tilt_deg", "value": 10.0}),
 
-    # ── S1 sensitivity sweep: object-position displacement (one-sided —
+    #      S1 sensitivity sweep: object-position displacement (one-sided —
     #    CUBE_POSITIONS has no "near_left"-and-mirror pair on this axis;
-    #    add far_right/near_right here too if you run them) ────────────────
+    #    add far_right/near_right here too if you run them)                                 
     ("Cube pos\nnear_left",         CP(),  SP(cube_position_preset="near_left"),                "cube_pos",   C_PURPLE, {"axis": "cube_pos_cm", "value": _cube_displacement_cm("near_left")}),
     ("Cube pos\nfar_left",          CP(),  SP(cube_position_preset="far_left"),                  "cube_pos",   C_PURPLE, {"axis": "cube_pos_cm", "value": _cube_displacement_cm("far_left")}),
 
-    # ── S3: distractor confound decomposition ───────────────────────────────
+    #      S3: distractor confound decomposition                                                               
     ("Two flanking\nspheres",       CP(),  SP(spheres=SPHERE_PRESETS["two_flanking"]),           "scene",      C_RED,    None),
     ("Color-matched\nsphere",       CP(),  SP(spheres=SPHERE_PRESETS["color_match"]),             "scene",      C_PURPLE, None),
 ]
@@ -163,9 +177,9 @@ N_EPISODES = 100   # expected episode count per condition; used only to WARN
                     # on mismatch, never to override the CI calculation
 
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                                                                      
 #  Helpers
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                                                                      
 
 def wilson_ci(p, n, z=1.96):
     denom  = 1 + z**2 / n
@@ -261,9 +275,9 @@ def _require(data, keys, fig_name):
     return True
 
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                                                                      
 #  Figure 1 — Full overview bar chart
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                                                                      
 
 def fig_overview(data, out_dir):
     if not data:
@@ -323,9 +337,9 @@ def fig_overview(data, out_dir):
     _save(fig, "fig1_overview_bar", out_dir)
 
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                                                                      
 #  Figure 2 — Single-camera ablation
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                                                                      
 
 def fig_single_cam(data, out_dir):
     groups = {
@@ -380,9 +394,9 @@ def fig_single_cam(data, out_dir):
     _save(fig, "fig2_camera_ablation", out_dir)
 
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                                                                      
 #  Figure 3 — Two-camera combo ablation
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                                                                      
 
 def fig_two_cam(data, out_dir):
     keys  = [
@@ -438,9 +452,9 @@ def fig_two_cam(data, out_dir):
     _save(fig, "fig3_camera_combo", out_dir)
 
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                                                                      
 #  Figure 4 — Absent / missing camera ablation
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                                                                      
 
 def fig_absent(data, out_dir):
     keys = [
@@ -494,9 +508,9 @@ def fig_absent(data, out_dir):
     _save(fig, "fig4_missing_camera", out_dir)
 
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                                                                      
 #  Figure 5 — Scene perturbations
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                                                                      
 
 def fig_scene(data, out_dir):
     keys = [
@@ -552,7 +566,7 @@ def fig_scene(data, out_dir):
     _save(fig, "fig5_scene_perturb", out_dir)
 
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                                                                      
 #  Figure S1 — sensitivity curves J(delta), not just J(0) vs J(delta*)
 #
 #  This is the direct answer to worksheet item S1: for every perturbation
@@ -560,7 +574,7 @@ def fig_scene(data, out_dir):
 #  perturbation magnitude, with the nominal condition injected as the
 #  delta=0 point on every curve, rather than a bar chart comparing only
 #  two points.
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                                                                      
 
 _SWEEP_AXIS_META = {
     "wrist_pos_cm":   {"xlabel": "Wrist camera shift (cm)", "title": "Camera translation"},
@@ -627,9 +641,9 @@ def fig_sensitivity_sweep(data, out_dir):
     _save(fig, "fig7_sensitivity_sweep", out_dir)
 
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                                                                      
 #  Figure 6 — 4-panel paper summary
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                                                                      
 
 def fig_4panel(data, out_dir):
     cam_keys   = ["Baseline\n(all cams)", "Context\nonly", "Wrist\nonly", "Top\nonly"]
@@ -653,7 +667,7 @@ def fig_4panel(data, out_dir):
     ax_c = fig.add_subplot(gs[1, 0])   # Scene perturbations
     ax_d = fig.add_subplot(gs[1, 1])   # PSS heatmap strip
 
-    # ── Panel A: single-camera TSR ────────────────────────────────────────────
+    #      Panel A: single-camera TSR                                                                                         
     cam_labels = ["All 3", "Ctx only", "Wrist only", "Top only"]
     cam_colors = [C_GREEN, C_BLUE, C_AMBER, C_PURPLE]
     cam_tsrs   = [data[k]["tsr"] for k in cam_keys]
@@ -673,7 +687,7 @@ def fig_4panel(data, out_dir):
         ax_a.text(bar.get_x() + bar.get_width() / 2, v + 0.06,
                   f"{v:.0%}", ha="center", fontsize=9, fontweight="bold", color=C_DARK)
 
-    # ── Panel B: two-cam TSR ──────────────────────────────────────────────────
+    #      Panel B: two-cam TSR                                                                                                     
     two_labels = ["All 3", "Ctx+Wrist", "Ctx+Top", "Wrist+Top"]
     two_colors = [C_GREEN, C_TEAL, C_BLUE, C_AMBER]
     two_tsrs   = [data[k]["tsr"] for k in two_keys]
@@ -692,7 +706,7 @@ def fig_4panel(data, out_dir):
         ax_b.text(bar.get_x() + bar.get_width() / 2, v + 0.06,
                   f"{v:.0%}", ha="center", fontsize=9, fontweight="bold", color=C_DARK)
 
-    # ── Panel C: scene perturbations ──────────────────────────────────────────
+    #      Panel C: scene perturbations                                                                                     
     sc_labels = ["Baseline", "Wrist +3 cm", "2 Spheres", "Color-match"]
     sc_colors = [C_GREEN, C_AMBER, C_RED, C_PURPLE]
     sc_tsrs   = [data[k]["tsr"] for k in sc_keys]
@@ -711,7 +725,7 @@ def fig_4panel(data, out_dir):
         ax_c.text(bar.get_x() + bar.get_width() / 2, v + 0.06,
                   f"{v:.0%}", ha="center", fontsize=9, fontweight="bold", color=C_DARK)
 
-    # ── Panel D: summary heatmap (TSR + PSS strip) ────────────────────────────
+    #      Panel D: summary heatmap (TSR + PSS strip)                                                         
     summary_labels = [
         "Baseline", "Ctx only", "Wrist only", "Top only",
         "No wrist", "No top", "No context", "Absent top", "Absent W+T",
@@ -747,9 +761,9 @@ def fig_4panel(data, out_dir):
     _save(fig, "fig6_combined_4panel", out_dir)
 
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                                                                      
 #  LaTeX summary table
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                                                                      
 
 def write_latex_table(data, out_dir):
     groups = {
@@ -818,9 +832,9 @@ def write_latex_table(data, out_dir):
     print("\n" + "\n".join(hr))
 
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                                                                      
 #  Main
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                                                                      
 
 def main():
     parser = argparse.ArgumentParser()
