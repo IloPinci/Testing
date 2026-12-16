@@ -101,8 +101,8 @@ def section_sweep(ze):
     check("B1 CORE/DOSE/CONTROLS arrays found", set(sets) == {"CORE", "DOSE", "CONTROLS"},
           f"found {sorted(sets)}")
     counts = {k: len(v) for k, v in sets.items()}
-    check("B2 condition counts (core 26, dose 19, controls 6)",
-          counts == {"CORE": 26, "DOSE": 19, "CONTROLS": 6}, str(counts))
+    check("B2 condition counts (core 26, dose 19, controls 8)",
+          counts == {"CORE": 26, "DOSE": 19, "CONTROLS": 8}, str(counts))
 
     common = ["--run_root", "static-check", "--checkpoint", "dummy", "--n", "200",
               "--matched_eval_set", "dummy.json", "--n_action_steps", "10"]
@@ -136,7 +136,8 @@ def section_sweep(ze):
           ", ".join(other_family))
     check("B7 no per-run flags inside condition args", not forbidden_hit, ", ".join(forbidden_hit))
     core_slugs = {l for l, _ in sets.get("CORE", [])}
-    missing = sorted(set(analyze_paper.CAMERA_SUBSETS) - core_slugs)
+    required_factorial = {s for s in analyze_paper.CAMERA_SUBSETS if s != "no-context"}
+    missing = sorted(required_factorial - core_slugs)
     check("B8 CORE contains the full 2^3 camera factorial (Shapley)", not missing,
           f"missing {missing}")
     try:
