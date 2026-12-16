@@ -805,10 +805,20 @@ def main(argv=None):
         
     out_dir = out_csv.parent
     video_root = out_dir / "videos"
-    refuse_if_exists(out_csv, "Output CSV", args.overwrite)
-    refuse_if_exists(out_dir / "run_summary.json", "Run summary", args.overwrite)
-    if video_eps:
-        refuse_if_exists(video_root / "manifest.json", "Video manifest", args.overwrite)
+    summary_path = out_dir / "run_summary.json"
+    if summary_path.is_file() and not args.overwrite:
+        refuse_if_exists(summary_path, "Run summary", args.overwrite)
+    elif not args.overwrite:
+        leftovers = [
+            p for p in (out_csv, out_csv.with_suffix(".partial.csv"), video_root / "manifest.json")
+            if p.exists()
+        ]
+        if leftovers:
+            sys.exit(
+                f"[error] Incomplete prior run found in {out_dir} "
+                f"({[p.name for p in leftovers]}), without run_summary.json. "
+                f"Delete {out_dir} or pass --overwrite to rerun."
+            )
     out_dir.mkdir(parents=True, exist_ok=True)
 
     #      Initial states                                                                                                             
