@@ -113,9 +113,9 @@ def holm_family(slug: str) -> str:
     return "primary"
 
 
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 #  Loading + provenance
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 
 class Run:
     def __init__(self, summary_path: Path, metric: str):
@@ -124,10 +124,12 @@ class Run:
         self.k = int(self.s.get("n_action_steps") or self.dir.parent.name.lstrip("k"))
         self.slug = self.dir.name
         self.records = load_csv(self.dir / "zeroshot.csv", metric=metric, require_v2=True)
+
         self.y = np.array([r["y"] for r in self.records], dtype=float)
         self.episodes = [r["episode"] for r in self.records]
-        self.paired = self.s.get("spawn_source") == "matched"
+        self.paired = self.s.get("spawn_source") in ("matched", "matched_preset")
         tp = self.dir / "trajectories.npz"
+
         self.traj_path = tp if tp.exists() else None
 
     @property
@@ -235,9 +237,9 @@ def provenance(runs: dict, allow_mismatch: bool, out: Path,
                  f"and report the deviation in the paper.")
     return problems
 
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 #  Tables
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 
 def _pair_ok(a: Run, b: Run) -> bool:
     return a.paired and b.paired and a.episodes == b.episodes
@@ -405,9 +407,9 @@ def write_table(rows: list[dict], stem: Path, caption: str):
     stem.with_suffix(".tex").write_text("\n".join(tex) + "\n")
 
 
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 #  Figures
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 
 def _plt():
     import matplotlib
@@ -802,7 +804,7 @@ def fig_shapley(rows, figdir):
     _save(fig, figdir, "fig12_camera_shapley")
 
 
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
