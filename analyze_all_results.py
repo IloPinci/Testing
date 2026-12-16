@@ -59,21 +59,6 @@ C_TEAL   = "#17A589"
 C_GRAY   = "#95A5A6"
 C_DARK   = "#2C3E50"
 
-
-def guard_legacy_v1_only(target: str | Path) -> None:
-    """Refuse to run deprecated v1 (carry-success) analysis on v2.0 outputs."""
-    p = Path(target)
-    search_dir = p.parent if p.is_file() else p
-    for summary_path in search_dir.rglob("run_summary.json"):
-        data = json.loads(summary_path.read_text())
-        if data.get("protocol_version") == "2.0" or "tsr_strict" in data:
-            raise SystemExit(
-                f"[error] {summary_path} is a v2.0 run (strict release metric). "
-                "Legacy v1 scripts assume carry-success semantics and are deprecated; "
-                "use analyze_paper.py instead."
-            )
-    print("[WARN] Running LEGACY v1 analysis (TSR_carry). Do not use for paper tables.")
-
 #                                                                                                                      
 #  Data registry  — maps condition label → CSV path
 #  Edit these paths if you stored files elsewhere.
@@ -832,6 +817,20 @@ def write_latex_table(data, out_dir):
     print("\n" + "\n".join(hr))
 
 
+def guard_legacy_v1_only(target: str | Path) -> None:
+    """Refuse to run deprecated v1 (carry-success) analysis on v2.0 outputs."""
+    p = Path(target)
+    search_dir = p.parent if p.is_file() else p
+    for summary_path in search_dir.rglob("run_summary.json"):
+        data = json.loads(summary_path.read_text())
+        if data.get("protocol_version") == "2.0" or "tsr_strict" in data:
+            raise SystemExit(
+                f"[error] {summary_path} is a v2.0 run (strict release metric). "
+                "Legacy v1 scripts assume carry-success semantics and are deprecated; "
+                "use analyze_paper.py instead."
+            )
+    print("[WARN] Running LEGACY v1 analysis (TSR_carry). Do not use for paper tables.")
+
 #                                                                                                                      
 #  Main
 #                                                                                                                      
@@ -847,6 +846,7 @@ def main():
     parser.add_argument("--out_dir", default=None,
                         help="Output directory for figures (default: <results_root>/figures)")
     args = parser.parse_args()
+    guard_legacy_v1_only(args.results_root)
 
     root    = Path(args.results_root)
     out_dir = Path(args.out_dir) if args.out_dir else root / "figures"
