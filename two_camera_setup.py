@@ -38,9 +38,9 @@ from scene_params import (
 _ROLE_TO_CAM_KEY = {"context": "camera1", "wrist": "camera2", "top": "camera3"}
 
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 #  Environment
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 
 def build_environment(
     scene,
@@ -168,12 +168,12 @@ def build_environment(
     return cube, target_zone, sphere_entities
 
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 #  Nominal camera positions (single source of truth)
 #
 #  All camera setup functions call these helpers so that training cameras,
 #  witness cameras, and the workspace sweep all share identical positions.
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 
 def _context_nominal(table_height: float):
     """Third-person context camera: slightly to the side, looking down at the workspace."""
@@ -189,9 +189,9 @@ def _top_nominal(table_height: float):
     return pos, lookat
 
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 #  Training cameras
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 
 def attach_cameras(
     scene,
@@ -280,9 +280,9 @@ def attach_cameras(
     return {"context": context_cam, "wrist": wrist_cam, "top": top_cam}
 
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 #  Witness cameras
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 
 def attach_witness_cameras(scene, table_height: float) -> dict:
     """
@@ -336,9 +336,9 @@ def attach_witness_cameras_with_robot(scene, so101, table_height: float) -> dict
     return {"witness_context": w_context, "witness_wrist": w_wrist, "witness_top": w_top}
 
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 #  Geometry helpers
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 
 def _apply_tilt(cam_pos, nominal_cam_pos, nominal_lookat, tilt_deg):
     """Translate lookat rigidly with cam_pos, then rotate viewing ray around world Z."""
@@ -364,9 +364,9 @@ def _rotate_4x4_z(mat: np.ndarray, deg: float) -> np.ndarray:
     return rz @ mat
 
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 #  Success / sub-goal checks
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 
 def is_success(cube, target_zone, table_height, radius=0.05, min_height=0.005):
     """
@@ -425,9 +425,9 @@ def check_sub_goals(so101, cube, target_zone, table_height,
     return {"near_block": near_block, "lifted": lifted, "placed": placed, "Sum": partial}
 
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 #  Episode reset
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 
 def reset_episode(
     scene,
@@ -471,9 +471,9 @@ def reset_episode(
     return home_dofs
 
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 #  Main (demonstration collection CLI)
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 
 def main():
     """

@@ -70,14 +70,14 @@ def describe_tensor(t):
     return {"shape": list(t.shape), "dtype": str(t.dtype), "device": str(t.device)}
 
 
-def build_obs(mode: str, tokenizer, device):
-    """Mirror exactly the obs-dict construction in SmolVLAAgent.act()."""
+def build_obs(mode: str, preprocessor):
+    """Mirror the obs-dict construction and checkpoint preprocessor in SmolVLAAgent."""
     from scene_params import CameraPerturbation
     pert = CameraPerturbation(blackout_mode=mode)
 
-    def img_to_tensor(arr):
+    def img_to_chw(arr):
         t = torch.from_numpy(arr.copy()).float() / 255.0
-        return t.permute(2, 0, 1).unsqueeze(0).to(device)
+        return t.permute(2, 0, 1)
 
     absent = {k for k in ["camera1", "camera2", "camera3"] if pert.camera_is_absent(k)}
 
@@ -85,18 +85,15 @@ def build_obs(mode: str, tokenizer, device):
     wrist_rgb = None if "camera2" in absent else pert.apply_blackout(DUMMY_IMG_BY_ROLE["camera2"], "camera2")
     top_rgb   = None if "camera3" in absent else pert.apply_blackout(DUMMY_IMG_BY_ROLE["camera3"], "camera3")
 
-    obs = {}
-    if ctx_rgb is not None:   obs["observation.images.camera1"] = img_to_tensor(ctx_rgb)
-    if wrist_rgb is not None: obs["observation.images.camera2"] = img_to_tensor(wrist_rgb)
-    if top_rgb is not None:   obs["observation.images.camera3"] = img_to_tensor(top_rgb)
+    raw_obs = {}
+    if ctx_rgb is not None:   raw_obs["observation.images.camera1"] = img_to_chw(ctx_rgb)
+    if wrist_rgb is not None: raw_obs["observation.images.camera2"] = img_to_chw(wrist_rgb)
+    if top_rgb is not None:   raw_obs["observation.images.camera3"] = img_to_chw(top_rgb)
 
-    obs["observation.state"] = torch.from_numpy(DUMMY_STATE).float().unsqueeze(0).to(device)
+    raw_obs["observation.state"] = torch.from_numpy(DUMMY_STATE).float()
+    raw_obs["task"] = "dummy instruction"
 
-    enc = tokenizer(["dummy instruction"], return_tensors="pt", padding=True,
-                     truncation=True, max_length=64)
-    obs["observation.language.tokens"]         = enc["input_ids"].to(device)
-    obs["observation.language.attention_mask"] = enc["attention_mask"].bool().to(device)
-
+    obs = preprocessor(raw_obs)
     return obs, absent, pert.label
 
 
@@ -108,34 +105,25 @@ def main():
     args = parser.parse_args()
 
     from transformers import AutoTokenizer
+    from lerobot.policies.factory import make_pre_post_processors
     from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"[info] Loading {args.checkpoint} on {device} for a structural probe "
           f"(no rollout, single forward pass per condition)...")
-    policy = SmolVLAPolicy.from_pretrained(args.checkpoint, device=device)
+    policy = SmolVLAPolicy.from_pretrained(args.checkpoint).to(device)
     policy.eval()
-    tokenizer = AutoTokenizer.from_pretrained("HuggingFaceTB/SmolVLM2-500M-Video-Instruct")
+    preprocessor, _ = make_pre_post_processors(
+        policy.config, pretrained_path=args.checkpoint
+    )
 
     report = {}
     for mode in CONDITIONS_TO_CHECK:
         entry = {"blackout_mode": mode}
         try:
-            # CRITICAL: reset the policy's internal action queue before
-            # every condition. SmolVLA (like every chunked LeRobot policy —
-            # ACT, Diffusion Policy, etc.) doesn't run a fresh forward pass
-            # on every call to select_action(): it predicts a CHUNK of
-            # future actions once, caches them, and pops one cached action
-            # per call until the queue is empty. Looping over conditions
-            # without resetting means later conditions can silently just
-            # POP a cached action left over from an EARLIER condition's
-            # forward pass — never actually invoking the model on that
-            # condition's observation at all. policy.reset() clears that
-            # queue so every condition below is a genuine, independent
-            # forward pass on ITS OWN obs dict.
             policy.reset()
 
-            obs, absent, label = build_obs(mode, tokenizer, device)
+            obs, absent, label = build_obs(mode, preprocessor)
             entry["label"] = label
             entry["absent_camera_keys"] = sorted(absent)
             entry["observation_keys"] = sorted(obs.keys())

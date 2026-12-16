@@ -15,16 +15,16 @@ from dataclasses import dataclass, field
 from typing import Literal, Optional, Tuple, List
 import numpy as np
 
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 #!  Image resolution - single source of truth (training cameras)
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 IMG_RES     = (256, 256)    # (H, W)  - TRAINING cameras
 WITNESS_RES = (1280, 720)   # (H, W)  - witness cameras (never in dataset)
 
 
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 #!  Cube color → (RGB, instruction word) lookup
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 CUBE_COLORS = {
     "red":    {"rgb": (1.0, 0.0, 0.0), "word": "red"},
     "blue":   {"rgb": (0.0, 0.0, 1.0), "word": "blue"},
@@ -41,7 +41,7 @@ def language_instruction_for(cube_color: str = DEFAULT_CUBE_COLOR) -> str:
     return f"Pick up the {entry['word']} block and place it on the green target."
 
 
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 #  Named cube spawn presets
 #
 #  Each entry gives a *fixed* (cube_xy, target_xy) pair, bypassing the
@@ -55,7 +55,7 @@ def language_instruction_for(cube_color: str = DEFAULT_CUBE_COLOR) -> str:
 #      "workspace_edge"   - cube near the far reach of the arm
 #      "target_shift"     - target relocated; cube at nominal centre
 #      "close_to_target"  - cube starts very close to the target zone
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 CUBE_POSITIONS: dict[str, dict] = {
     # in-distribution anchor - MUST match the random-sampling centre used by
     # ScenePerturbation.resolve_spawn()'s no-preset branch ((0.24, 0.00), see
@@ -83,9 +83,9 @@ CUBE_POSITIONS: dict[str, dict] = {
 OOD_POSITIONS = CUBE_POSITIONS
 
 
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 #!  Distractor sphere configuration
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 
 @dataclass
 class SphereConfig:
@@ -182,12 +182,12 @@ SPHERE_PRESETS: dict[str, List[SphereConfig]] = {
 
 
 
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 #  ScenePerturbation - top-level experiment config
 #
 #  Bundles the three scene-level perturbation axes so callers only need to
 #  pass one object instead of multiple loose kwargs.
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 
 @dataclass
 class ScenePerturbation:
@@ -319,9 +319,9 @@ class ScenePerturbation:
 NOMINAL_SCENE = ScenePerturbation()
 
 
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 #!  Home-pose perturbation (robot_initial_state axis)
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 def perturb_home_pose(
     home_pose: np.ndarray,
     sigma: float,
@@ -336,13 +336,13 @@ def perturb_home_pose(
     return home_pose + noise
 
 
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 # ! Camera blackout helpers
 #
 #  "Blackout" modes zero out a camera's pixel values but still pass the
 #  tensor to the policy.  "Absent" modes drop the tensor entirely; the
 #  policy receives no input for that camera slot.
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 BLACKOUT_MODES = {
     # No modification
     "none", "3-cam", 
@@ -459,9 +459,9 @@ def apply_camera_blackout(
     return frame
 
 
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 #!  CameraPerturbation 
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 CameraTarget = Literal["context", "wrist", "top"]
 
 
@@ -486,12 +486,17 @@ class CameraPerturbation:
         Which camera to tilt.
 
     tilt_deg : float
-        Rotation around the camera's up-axis in degrees.
+        Rotation angle in degrees. Axis depends on the camera:
+        context -> world-Z yaw, top -> optical-axis roll,
+        wrist -> gripper-link Z-axis rotation.
     """
     blackout_mode:    str                         = "none"
     position_target:  Optional[str]               = None
     position_offset:  Tuple[float, float, float]  = (0.0, 0.0, 0.0)
     tilt_target:      Optional[str]               = None
+    # Rotation angle (deg); axis differs by camera:
+    #   context -> world-Z yaw, top -> optical-axis roll, wrist -> gripper-link Z rotation.
+    tilt_deg: float = 0.0
     tilt_deg:         float                       = 0.0
     blank_fill:       str                         = "black"   # see BLANK_FILLS
     camera_slots:     str                         = "none"    # see CAMERA_SLOT_SWAPS
