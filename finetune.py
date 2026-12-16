@@ -159,7 +159,10 @@ def build_command(args, dataset_dir: Path) -> list[str]:
         cmd.append(f"--wandb.project={args.wandb_project}")
 
     if args.resume:
-        cmd.append("--resume=true")
+        resume_cfg = Path(args.resume_from or out_dir / "lerobot" / "checkpoints" / "last" / "pretrained_model" / "train_config.json")
+        if not resume_cfg.is_file():
+            sys.exit(f"[error] --resume requires train_config.json, not found at: {resume_cfg}")
+        cmd.extend(["--resume=true", f"--config_path={resume_cfg}"])
 
     return cmd
 

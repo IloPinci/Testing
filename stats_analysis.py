@@ -44,9 +44,9 @@ from pathlib import Path
 import numpy as np
 
 
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 #  Loading
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 
 _BOOL = {"true": True, "false": False}
 
@@ -103,9 +103,9 @@ def load_csv(path, metric: str = "success", require_v2: bool = False):
     return records
 
 
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 #  ST1 — Wilson CI (binary) and bootstrap CI (continuous mean)
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 
 def wilson_ci(successes: int, n: int, z: float = 1.96):
     if n == 0:
@@ -131,9 +131,9 @@ def bootstrap_mean_ci(values, n_boot: int = 10000, alpha: float = 0.05, seed: in
     return lo, hi
 
 
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 #  ST2 — decomposed subgoal probabilities + internal consistency check
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 
 def _prop(values):
     c, n = int(sum(bool(v) for v in values)), len(values)
@@ -290,9 +290,9 @@ def print_describe(result, label=""):
             print(f"      episode {be['episode']}: {be['violations']}")
 
 
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 #  ST3 — effect sizes (delta) with bootstrap CI, paired or unpaired
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 
 def _binary_array(records, key):
     return np.array([1.0 if r[key] else 0.0 for r in records])
@@ -569,11 +569,11 @@ def print_compare(out, label_a="A", label_b="B"):
         lo, hi = r["ci95"]
         print(f"  {'Retention (B / A)':<22} = {r['point']:.1%}   95% CI [{lo:.1%}, {hi:.1%}]")
 
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 #  CLI
-# ══════════════════════════════════════════════════════════════════════════
+#                                                                           
 
 def main():
     parser = argparse.ArgumentParser()

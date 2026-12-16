@@ -104,7 +104,7 @@ def section_sweep(ze):
     check("B2 condition counts (core 26, dose 19, controls 8)",
           counts == {"CORE": 26, "DOSE": 19, "CONTROLS": 8}, str(counts))
 
-    common = ["--run_root", "static-check", "--checkpoint", "dummy", "--n", "200",
+    common = ["--run_root", "static-check", "--checkpoint", "dummy", "--n", "100",
               "--matched_eval_set", "dummy.json", "--n_action_steps", "10"]
     forbidden = ("--n_action_steps", "--run_root", "--n ", "--out", "--overwrite", "--episodes")
     parse_err, label_mismatch, other_family, forbidden_hit = [], [], [], []

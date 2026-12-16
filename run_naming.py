@@ -9,12 +9,14 @@ silently overwritten.
 Directory layout under one run root:
 
     runs/<tag>/
-        data/<dataset_slug>/lerobot/     # two_camera_setup.py / oracle_direct.py output
-        train/<checkpoint_id>/           # finetune.py output
-        matched_eval_set.json            # generate_matched_eval_set.py output
-        eval/<condition_slug>/
+        data/<dataset_slug>/lerobot/                   # two_camera_setup.py / oracle_direct.py output
+        train/<checkpoint_id>/                         # finetune.py output
+        matched_eval_set.json                          # generate_matched_eval_set.py output
+        eval/[<checkpoint_id>/]k<K>/<condition_slug>/  # zeroshot_eval.py output
             zeroshot.csv
             run_summary.json
+            trajectories.npz
+            videos/presentation/...
             videos/policy/...
             videos/witness/...
 
