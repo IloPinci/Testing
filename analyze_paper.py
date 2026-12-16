@@ -88,7 +88,7 @@ def family(slug: str) -> str:
 MULTI_CAM_CONTROL_SLUGS = {
     "ctx-only", "wrist-only", "top-only", "all-black",
     "no-wrist-top", "no-context-top", "no-wrist-context",
-    "abs-wt", "abs-ct", "abs-cw", "abs-all",
+    "abs-w+t", "abs-c+t", "abs-w+c", "abs-wt", "abs-ct", "abs-cw", "abs-all",
     "absent-wrist-top", "absent-context-top", "absent-wrist-context", "absent-all",
 }
 
