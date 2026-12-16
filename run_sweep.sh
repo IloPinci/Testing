@@ -2,15 +2,18 @@
 # run_sweep.sh — sequential driver for the evaluation campaign (protocol v2.0).
 #
 # Usage (from /workspace, the directory containing icra/):
-#   export MATCH=icra/runs/paper-v2/matched_eval_set.json
-#   export COMMON="--run_root paper-v2 --checkpoint lerobot/smolvla_base \
-#       --checkpoint_id base --n 100 --matched_eval_set $MATCH"
+#   export MATCH=runs/paper-v2/matched_eval_set.json
+#   export CKPT=runs/paper-v2/train/seed0/lerobot/checkpoints/last/pretrained_model
+#   export COMMON="--run_root paper-v2 --checkpoint $CKPT \
+#       --checkpoint_id seed0 --train_seed 0 --n 100 --matched_eval_set $MATCH"
 #   export HORIZONS="50 10"                  # execution horizons (open loop, closed loop)
 #   export CONDITION_SET=core                # core | dose | controls | all
 #   export VIDEO_ARGS="--video_episodes 0-4" # same 5 initial states in every condition
-#   nohup bash icra/run_sweep.sh > icra/runs/paper-v2/sweep_driver.out 2>&1 &
+#   mkdir -p runs/paper-v2
+#   nohup bash icra/run_sweep.sh > runs/paper-v2/sweep_driver.out 2>&1 &
 
 set -uo pipefail   # NOT -e: a failed condition must not stop the sweep
+
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKSPACE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -34,6 +37,7 @@ if [ "${ALLOW_DIRTY:-0}" != "1" ] && [ -n "$(git -C "$SCRIPT_DIR" status --porce
 fi
 
 RUN_ROOT_TAG=$(printf '%s\n' "$COMMON" | awk '{for(i=1;i<=NF;i++) if($i=="--run_root"){print $(i+1); exit}}')
+CKPT_ID=$(printf '%s\n' "$COMMON" | awk '{for(i=1;i<=NF;i++) if($i=="--checkpoint_id"){print $(i+1); exit}}')
 if [ -z "$RUN_ROOT_TAG" ]; then
     echo "[fatal] \$COMMON must contain --run_root <tag>."; exit 1
 fi
@@ -134,17 +138,28 @@ SMOKE_FIRST=" abs-top abs-w+t abs-ctx abs-wrist "
 run_one() {
     local label="$1" k="$2" extra_args="$3"
     local log_file="${LOG_DIR}/k${k}_${label}.log"
-    local t0 t1 elapsed status rc
+    local summary_file t0 t1 elapsed status rc
+    if [ -n "$CKPT_ID" ]; then
+        summary_file="${RUN_DIR}/eval/${CKPT_ID}/k${k}/${label}/run_summary.json"
+    else
+        summary_file="${RUN_DIR}/eval/k${k}/${label}/run_summary.json"
+    fi
+
     echo ""
     echo "== k=${k}  ${label}   (args: ${extra_args})"
+    if [ -f "$summary_file" ] && ! echo "$COMMON $extra_args" | grep -q -- "--overwrite"; then
+        echo "   = already done ($summary_file), skipped"
+        printf '%s,%s,%s,"%s",%s,%s,%s\n' "$(date -Iseconds)" "$label" "$k" "${extra_args//\"/\'}" \
+            "ALREADY_DONE" "0" "$log_file" >> "$SWEEP_LOG"
+        return 0
+    fi
+
     t0=$(date +%s)
     eval "python \"\$EVAL\" \$COMMON --n_action_steps \"\$k\" --backend chunk --success_metric strict \$VIDEO_ARGS $extra_args" > "$log_file" 2>&1
     rc=$?
     t1=$(date +%s); elapsed=$((t1 - t0))
-    if [ $rc -eq 0 ]; then
+    if [ $rc -eq 0 ] && [ -f "$summary_file" ]; then
         status="OK"; echo "   OK  (${elapsed}s)"
-    elif grep -q "already exists" "$log_file"; then
-        status="ALREADY_DONE"; echo "   = already done, skipped"
     else
         status="FAILED"; echo "   FAILED (exit $rc) -- see $log_file"; tail -15 "$log_file" | sed 's/^/     /'
     fi
