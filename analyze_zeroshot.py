@@ -15,6 +15,7 @@ Usage:
 
 import argparse
 import csv
+import json
 from pathlib import Path
 
 import numpy as np
@@ -273,6 +274,7 @@ def main():
                              "e.g. 'two_flanking spheres'. N is always taken "
                              "from the CSV itself, never hardcoded.")
     args = parser.parse_args()
+    guard_legacy_v1_only(args.csv)
 
     csv_path = Path(args.csv)
     if not csv_path.exists():
