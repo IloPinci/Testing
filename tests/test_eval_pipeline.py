@@ -19,6 +19,7 @@ import json
 import shutil
 import sys
 import tempfile
+import hashlib
 from pathlib import Path
 
 import numpy as np
@@ -45,7 +46,8 @@ MATCH = TMP / "matched.json"
 def _make_matched(n=12):
     import generate_matched_eval_set as g
     pairs = g.generate(n, 1234)
-    MATCH.write_text(json.dumps({"n": n, "cube_target_pairs": pairs, "content_hash": "test"}))
+    content_hash = hashlib.sha256(json.dumps(pairs, sort_keys=True).encode()).hexdigest()[:16]
+    MATCH.write_text(json.dumps({"n": n, "cube_target_pairs": pairs, "content_hash": content_hash}))
 
 
 def run(name, *extra):

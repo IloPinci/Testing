@@ -11,6 +11,7 @@ import json
 import os
 import sys
 import tempfile
+import hashlib
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -44,7 +45,10 @@ def main():
     os.chdir(tmp)
     import generate_matched_eval_set as g
     pairs = g.generate(40, 1234)
-    Path("matched.json").write_text(json.dumps({"n": 40, "cube_target_pairs": pairs, "content_hash": "toy"}))
+
+    content_hash = hashlib.sha256(json.dumps(pairs, sort_keys=True).encode()).hexdigest()[:16]
+    Path("matched.json").write_text(json.dumps({"n": 40, "cube_target_pairs": pairs, "content_hash": content_hash}))
+    
     for k in ("50", "25", "10"):
         for slug, extra in CONDS.items():
             probe = ["--probe_nominal"] if slug in ("wtilt+5", "wtilt+10") else []
