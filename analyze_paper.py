@@ -12,7 +12,7 @@ Produces runs/<tag>/analysis/:
   table_conditions.{csv,md,tex}
                             per horizon: TSR + Wilson CI, raw sub-goal rates, pushed
                             successes, delta vs nominal (paired bootstrap CI), exact
-                            McNemar p, Holm-adjusted p (family = all conditions at that k)
+                            McNemar p, Holm-adjusted p (separate primary/secondary families at each k)
   table_ol_vs_cl.{csv,md,tex}
                             per condition: TSR at OL and CL, paired delta + McNemar, and
                             the difference-in-differences of the robustness drop
@@ -102,12 +102,11 @@ def holm_family(slug: str) -> str:
         slot swaps, decoupled prompt-color controls, 2+/3-cam ablations).
     """
     if slug == "nominal":
-        return "nominal"
+        return "none"
     if (
-        slug.endswith(("-noise", "-gray"))
-        or slug.startswith(("swap-", "prompt-"))
-        or "prompt" in slug
-        or slug in MULTI_CAM_CONTROL_SLUGS
+        slug in MULTI_CAM_CONTROL_SLUGS
+        or slug.startswith(("gray-", "noise-", "swap-", "abs-", "prompt-"))
+        or slug.endswith("-ghost")
     ):
         return "secondary"
     return "primary"
@@ -838,7 +837,7 @@ def main(argv=None):
     rows = condition_table(runs, args.metric)
     write_table(rows, out / "table_conditions",
                 f"Task success per condition and execution horizon (metric: {args.metric}). "
-                f"Delta vs nominal with paired bootstrap 95% CI; exact McNemar p, Holm-adjusted per horizon.")
+                f"Delta vs nominal with paired bootstrap 95% CI; exact McNemar p, Holm-adjusted within primary and secondary families per horizon.")
     k_ol = args.ol or max(ks)
     k_cl = args.cl or min(ks)
     olcl = ol_cl_table(runs, k_ol, k_cl) if k_ol != k_cl else []
