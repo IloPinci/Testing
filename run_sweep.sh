@@ -154,8 +154,12 @@ run_one() {
         return 0
     fi
 
+    local resume_arg=""
+    if ! echo "$COMMON $extra_args" | grep -q -- "--overwrite"; then
+        resume_arg="--resume"
+    fi
     t0=$(date +%s)
-    eval "python \"\$EVAL\" \$COMMON --n_action_steps \"\$k\" --backend chunk --success_metric strict \$VIDEO_ARGS $extra_args" > "$log_file" 2>&1
+    eval "python \"\$EVAL\" \$COMMON --n_action_steps \"\$k\" --backend chunk --success_metric strict $resume_arg \$VIDEO_ARGS $extra_args" > "$log_file" 2>&1
     rc=$?
     t1=$(date +%s); elapsed=$((t1 - t0))
     if [ $rc -eq 0 ] && [ -f "$summary_file" ]; then

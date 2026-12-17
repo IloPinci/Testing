@@ -63,6 +63,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+import shutil
 
 import numpy as np
 import torch
@@ -112,9 +113,9 @@ PROTOCOL_VERSION = "2.0"
 OUTCOME_SOURCE_FILES = ("zeroshot_eval.py", "episode_metrics.py",
                         "scene_params.py", "two_camera_setup.py")
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 #  Rollout constants
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 SIM_DT       = 0.01  # must match SimOptions(dt=...) in build_scene
 HOLD_STEPS   = 10    # simulator steps per policy step -> 10 Hz, = dataset FPS
 POLICY_DT    = SIM_DT * HOLD_STEPS
@@ -124,9 +125,9 @@ JAW_LINK     = "moving_jaw_so101_v1"     # same link the oracle's IK targets
 ROLES        = (("context", "camera1"), ("wrist", "camera2"), ("top", "camera3"))
 
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 #  Policy wrapper
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 
 class SmolVLAAgent:
     """
@@ -246,9 +247,9 @@ class SmolVLAAgent:
         return a, info
 
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 #  Scene
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 
 def build_scene(xml_path: str, perturbation: CameraPerturbation = NOMINAL_PERTURBATION,
                 scene_perturbation: ScenePerturbation = NOMINAL_SCENE,
@@ -366,9 +367,9 @@ def reset_episode(scene, so101, cube, target_zone, table_height, cube_xy, target
         scene.step()
 
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 #  Rollout
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 
 def _render(cam, is_wrist: bool) -> np.ndarray:
     if is_wrist:
@@ -405,8 +406,13 @@ class TrajLog:
     """Per-step arrays for every episode of the run -> trajectories.npz."""
     FIELDS = ("episode", "t", "replan", "qpos", "action", "jaw", "cube", "gripper_q",
               "d_grasp", "reached", "grasped", "carry", "strict", "probe_div")
+    FLOAT_FIELDS = ("qpos", "action", "jaw", "cube", "gripper_q", "d_grasp", "probe_div")
 
     def __init__(self):
+        self.rows = {f: [] for f in self.FIELDS}
+        self.targets = {}
+
+    def clear(self):
         self.rows = {f: [] for f in self.FIELDS}
         self.targets = {}
 
@@ -415,14 +421,40 @@ class TrajLog:
             self.rows[f].append(kw[f])
 
     def save(self, path: Path):
-        arr = {f: np.asarray(v, dtype=np.float32 if f in ("qpos", "action", "jaw", "cube",
-                                                          "gripper_q", "d_grasp", "probe_div")
-                             else None)
-               for f, v in self.rows.items()}
+        arr = {
+            f: np.asarray(v, dtype=np.float32 if f in self.FLOAT_FIELDS else None)
+            for f, v in self.rows.items()
+        }
         eps = sorted(self.targets)
         arr["target_episode"] = np.asarray(eps, dtype=np.int32)
         arr["target_xyz"] = np.asarray([self.targets[e] for e in eps], dtype=np.float32)
-        np.savez_compressed(path, **arr)
+        # Keep the .npz suffix so numpy does not append a second one.
+        tmp = path.with_name(path.stem + ".tmp.npz")
+        np.savez_compressed(tmp, **arr)
+        tmp.replace(path)
+
+    @classmethod
+    def merge_parts(cls, parts_dir: Path, episodes: list[int], out_path: Path):
+        merged = {f: [] for f in cls.FIELDS}
+        target_eps, target_xyz = [], []
+        for ep in episodes:
+            with np.load(parts_dir / f"ep{ep:04d}.npz") as d:
+                for f in cls.FIELDS:
+                    merged[f].append(d[f])
+                target_eps.append(d["target_episode"])
+                target_xyz.append(d["target_xyz"])
+        arr = {
+            f: (np.concatenate(merged[f], axis=0) if merged[f]
+                else np.asarray([], dtype=np.float32 if f in cls.FLOAT_FIELDS else None))
+            for f in cls.FIELDS
+        }
+        arr["target_episode"] = (np.concatenate(target_eps, axis=0) if target_eps
+                                 else np.asarray([], dtype=np.int32))
+        arr["target_xyz"] = (np.concatenate(target_xyz, axis=0) if target_xyz
+                             else np.asarray([], dtype=np.float32).reshape(0, 3))
+        tmp = out_path.with_name(out_path.stem + ".tmp.npz")
+        np.savez_compressed(tmp, **arr)
+        tmp.replace(out_path)
 
 
 def run_rollout(agent: SmolVLAAgent, scene, so101, cube, target_zone, training_cams: dict,
@@ -538,9 +570,9 @@ def run_rollout(agent: SmolVLAAgent, scene, so101, cube, target_zone, training_c
     return result
 
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 #  Provenance and summary
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 
 def _sha256_file(path: Path, chunk: int = 1 << 20) -> str:
     h = hashlib.sha256()
@@ -691,9 +723,9 @@ def _replay_check(records, reference_csv: str) -> dict:
             "mismatches": mismatches[:50]}
 
 
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 #  Main
-# ══════════════════════════════════════════════════════════════════════════════
+#                                                                               
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -714,6 +746,9 @@ def parse_args(argv=None):
     p.add_argument("--run_root", default=None,
                    help="Campaign tag; output goes to runs/<tag>/eval/k<K>/<slug>/.")
     p.add_argument("--overwrite", action="store_true")
+    p.add_argument("--resume", action="store_true",
+                   help="Resume an incomplete run from saved per-episode files instead "
+                        "of failing or deleting partial results.")
     p.add_argument("--seed", type=int, default=42,
                    help="Env seed: spawn sampling (if no matched set) and per-episode "
                         "flow-matching noise seed = seed*100000 + episode.")
@@ -815,22 +850,34 @@ def main(argv=None):
         out_csv = (paths["dir"] / "replay" / "zeroshot.csv") if replay else paths["csv"]
         prefix = f"{args.checkpoint_id}/" if args.checkpoint_id else ""
         print(f"[run_root] {args.run_root} -> {prefix}k{args.n_action_steps}/{slug} -> {out_csv}")
-        
+
+    if args.resume and args.overwrite:
+        sys.exit("[error] Pass either --resume or --overwrite, not both.")
+
     out_dir = out_csv.parent
     video_root = out_dir / "videos"
     summary_path = out_dir / "run_summary.json"
+    partial_csv = out_csv.with_suffix(".partial.csv")
+    partial_jsonl = out_csv.with_suffix(".partial.jsonl")
+    partial_meta = out_dir / "partial_meta.json"
+    traj_parts_dir = out_dir / ".traj_parts"
+    
     if summary_path.is_file() and not args.overwrite:
+        if args.resume:
+            print(f"[ok] Run already complete ({summary_path}); skipping.")
+            return
         refuse_if_exists(summary_path, "Run summary", args.overwrite)
-    elif not args.overwrite:
+    elif not args.overwrite and not args.resume:
         leftovers = [
-            p for p in (out_csv, out_csv.with_suffix(".partial.csv"), video_root / "manifest.json")
+            p for p in (out_csv, partial_csv, partial_jsonl, partial_meta,
+                        traj_parts_dir, video_root / "manifest.json")
             if p.exists()
         ]
         if leftovers:
             sys.exit(
                 f"[error] Incomplete prior run found in {out_dir} "
                 f"({[p.name for p in leftovers]}), without run_summary.json. "
-                f"Delete {out_dir} or pass --overwrite to rerun."
+                f"Pass --resume to continue, or delete {out_dir} / pass --overwrite to rerun."
             )
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -908,15 +955,97 @@ def main(argv=None):
                 "scene_perturbation": scene_perturbation.label,
                 "checkpoint_id": args.checkpoint_id or Path(args.checkpoint).name}
 
-    partial_csv = out_csv.with_suffix(".partial.csv")
-    partial_csv.unlink(missing_ok=True)
+
+    resume_sig = {
+        "outcome_code_hash": provenance["outcome_code_hash"],
+        "checkpoint_fingerprint": provenance["checkpoint_fingerprint"],
+        "matched_eval_set": matched_info,
+        "spawn_source": spawn_source,
+        "env_seed": args.seed,
+        "n_action_steps": args.n_action_steps,
+        "max_steps": args.max_steps,
+        "backend": args.backend,
+        "success_metric": args.success_metric,
+        "metric_config": metric_cfg.to_dict(),
+        "camera_perturbation": perturbation.label,
+        "camera_perturbation_params": perturbation.as_dict(),
+        "scene_perturbation": scene_perturbation.label,
+        "scene_perturbation_params": scene_perturbation.as_dict(),
+        "gpu": provenance["gpu"],
+        "selected": selected,
+        # lock video settings on resume.
+        "video_eps": sorted(int(e) for e in video_eps),
+        "video_crf": args.video_crf,
+        "witness_every": args.witness_every,
+    }
+
+    records_by_ep: dict[int, dict] = {}
+    if args.resume and (partial_jsonl.exists() or partial_meta.exists()):
+        if not partial_meta.exists():
+            sys.exit(f"[error] Cannot resume in {out_dir}: missing {partial_meta.name}.")
+        saved_sig = json.loads(partial_meta.read_text())
+        if json.dumps(saved_sig, sort_keys=True) != json.dumps(resume_sig, sort_keys=True):
+            sys.exit(f"[error] Cannot resume in {out_dir}: settings or provenance changed. "
+                     f"Pass --overwrite to start over.")
+        if partial_jsonl.exists():
+            lines = partial_jsonl.read_text().splitlines()
+            for idx, line in enumerate(lines):
+                if not line.strip():
+                    continue
+                try:
+                    rec = json.loads(line)
+                except json.JSONDecodeError:
+                    if idx == len(lines) - 1:
+                        print(f"[warn] Ignoring incomplete trailing line in {partial_jsonl.name}")
+                        break
+                    raise
+                ep_id = int(rec["episode"])
+                if (traj_parts_dir / f"ep{ep_id:04d}.npz").is_file():
+                    records_by_ep[ep_id] = rec
+                else:
+                    print(f"[warn] Missing trajectory part for ep {ep_id}; will re-run it.")
+        # Issue D: remove orphaned .part.mp4 files left by a SIGKILL.
+        if video_root.exists():
+            for part in video_root.rglob("*.part.mp4"):
+                part.unlink(missing_ok=True)
+        print(f"[resume] Loaded {len(records_by_ep)} completed episode(s) from {out_dir}")
+    else:
+        partial_csv.unlink(missing_ok=True)
+        partial_jsonl.unlink(missing_ok=True)
+        partial_meta.unlink(missing_ok=True)
+        if traj_parts_dir.exists():
+            shutil.rmtree(traj_parts_dir)
+        # delete old videos, posters, .part.mp4 files, and manifest.json.
+        if video_root.exists():
+            shutil.rmtree(video_root)
+
+    traj_parts_dir.mkdir(parents=True, exist_ok=True)
+    if not partial_meta.exists():
+        partial_meta.write_text(json.dumps(resume_sig, indent=2, sort_keys=True))
+
+    # Rewrite checkpoint files from validated rows so a torn line cannot cause duplicates.
+    if records_by_ep:
+        ordered = [records_by_ep[e] for e in selected if e in records_by_ep]
+        with open(partial_jsonl, "w") as fj:
+            for rec in ordered:
+                fj.write(json.dumps(rec, default=lambda o: o.item()) + "\n")
+            fj.flush()
+            os.fsync(fj.fileno())
+        with open(partial_csv, "w", newline="") as fc:
+            w = csv.DictWriter(fc, fieldnames=list(ordered[0].keys()))
+            w.writeheader()
+            w.writerows(ordered)
+            fc.flush()
+            os.fsync(fc.fileno())
+
     traj = TrajLog()
-    records, ep_times = [], []
     t_run = time.perf_counter()
 
     print(f"\n{'ep':>4}  {'result':>7}  {'mode':<26} {'steps':>5}  {'replans':>7}")
     print("─" * 60)
     for ep in selected:
+        if ep in records_by_ep:
+            continue
         ep_seed = args.seed * 100_000 + ep
         torch.manual_seed(ep_seed)
         if torch.cuda.is_available():
@@ -928,6 +1057,7 @@ def main(argv=None):
                       scene_perturbation, sphere_entities)
         recorder = VideoRecorder(video_root, f"ep{ep:03d}", crf=args.video_crf) if ep in video_eps else None
 
+        traj.clear()
         t_ep = time.perf_counter()
         try:
             r = run_rollout(agent, scene, so101, cube, target_zone, training_cams, table_height,
@@ -939,7 +1069,7 @@ def main(argv=None):
             if recorder is not None:
                 recorder.abort()
             raise
-        ep_times.append(time.perf_counter() - t_ep)
+        ep_sec = time.perf_counter() - t_ep
 
         primary = r["success_strict"] if args.success_metric == "strict" else r["success_carry"]
         row = {
@@ -954,16 +1084,11 @@ def main(argv=None):
             "cube_xy": [float(cube_xy[0]), float(cube_xy[1])],
             "target_xy": [float(target_xy[0]), float(target_xy[1])],
             **sphere_geometry(scene_perturbation.spheres, cube_xy, target_xy),
-            "sec": round(ep_times[-1], 2),
+            "sec": round(ep_sec, 2),
         }
-        records.append(row)
 
-        with open(partial_csv, "a", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=list(records[0].keys()))
-            if f.tell() == 0:
-                w.writeheader()
-            w.writerow(row)
-
+        # Write trajectory and video before marking the episode complete in JSONL/CSV.
+        traj.save(traj_parts_dir / f"ep{ep:04d}.npz")
         if recorder is not None:
             files = recorder.finalize("pass" if row["success"] else "fail")
             append_manifest(video_root, {
@@ -972,27 +1097,59 @@ def main(argv=None):
                 "cube_xy": row["cube_xy"], "target_xy": row["target_xy"], "files": files,
             }, run_info)
 
+        records_by_ep[ep] = row
+        with open(partial_jsonl, "a") as fj:
+            fj.write(json.dumps(row, default=lambda o: o.item()) + "\n")
+            fj.flush()
+            os.fsync(fj.fileno())
+        with open(partial_csv, "a", newline="") as fc:
+            w = csv.DictWriter(fc, fieldnames=list(row.keys()))
+            if fc.tell() == 0:
+                w.writeheader()
+            w.writerow(row)
+            fc.flush()
+            os.fsync(fc.fileno())
+
         res = "PASS ✓" if row["success"] else "FAIL ✗"
         print(f"{ep:4d}  {res:>7}  {row['failure_mode']:<26} {row['steps']:>5}  "
-              f"{row['n_replans']:>7}   ({ep_times[-1]:.1f}s)", flush=True)
+              f"{row['n_replans']:>7}   ({ep_sec:.1f}s)", flush=True)
 
-    #      Completeness: never write a partial run under the final name                 
+    #      Completeness: never write a partial run under the final name
+    records = [records_by_ep[e] for e in selected if e in records_by_ep]
     if len(records) != len(selected):
         sys.exit(f"[fatal] Recorded {len(records)} episodes, expected {len(selected)}. "
                  f"Partial results left in {partial_csv}.")
-    partial_csv.replace(out_csv)
-    traj.save(out_dir / "trajectories.npz")
 
-    timing = {"wall_sec": round(time.perf_counter() - t_run, 1),
-              "sec_per_episode_mean": round(float(np.mean(ep_times)), 3),
-              "sec_per_episode_recorded": (round(float(np.mean([t for e, t in zip(selected, ep_times)
-                                                                 if e in video_eps])), 3)
-                                           if video_eps else None)}
+    tmp_csv = out_csv.with_suffix(".tmp.csv")
+    with open(tmp_csv, "w", newline="") as fc:
+        w = csv.DictWriter(fc, fieldnames=list(records[0].keys()))
+        w.writeheader()
+        w.writerows(records)
+        fc.flush()
+        os.fsync(fc.fileno())
+    tmp_csv.replace(out_csv)
+    TrajLog.merge_parts(traj_parts_dir, selected, out_dir / "trajectories.npz")
+
+    ep_times = [float(r["sec"]) for r in records]
+    timing = {
+        "wall_sec": round(time.perf_counter() - t_run, 1),
+        "sec_per_episode_mean": round(float(np.mean(ep_times)), 3),
+        "sec_per_episode_recorded": (
+            round(float(np.mean([float(r["sec"]) for r in records if r["episode"] in video_eps])), 3)
+            if video_eps else None
+        ),
+    }
     replay_check = _replay_check(records, args.reference_csv) if args.reference_csv else None
     summary = build_run_summary(records, args, perturbation, scene_perturbation, out_csv,
                                 provenance, metric_cfg, matched_info, spawn_source, timing,
                                 video_eps, replay_check, agent.chunk_size)
     write_run_summary(summary, out_dir)
+
+    partial_csv.unlink(missing_ok=True)
+    partial_jsonl.unlink(missing_ok=True)
+    partial_meta.unlink(missing_ok=True)
+    shutil.rmtree(traj_parts_dir, ignore_errors=True)
+
 
     n = len(records)
     print("\n" + "─" * 60)

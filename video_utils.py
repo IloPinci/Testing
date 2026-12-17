@@ -28,6 +28,7 @@ Design choices (and why)
 """
 from __future__ import annotations
 
+import os
 import json
 from pathlib import Path
 from typing import Optional
@@ -140,7 +141,7 @@ def annotate_grid(grid: np.ndarray, title: str, info: str, chips: dict,
         d.rounded_rectangle([x, y, x + tw + 16, y + 22], radius=6, fill=_COLORS["replan"])
         d.text((x + 8, y + 4), txt, fill=_COLORS["text"], font=_F_SMALL)
     if outcome is not None:
-        ok = outcome.lower().startswith("success")
+        ok = outcome.strip().lower().startswith(("success", "pass"))
         txt = outcome.upper()
         tw = d.textlength(txt, font=_F_MED)
         d.rounded_rectangle([GRID_W - tw - 28, y - 6, GRID_W - 8, y + 24], radius=8,
@@ -166,11 +167,12 @@ class _Writer:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
         self.first = None
+        self.last = None
         self.n = 0
         self._w = iio2.get_writer(
             str(path), format="FFMPEG", mode="I", fps=fps, codec="libx264",
-            pixelformat="yuv420p", macro_block_size=2,
-            ffmpeg_params=["-crf", str(crf), "-preset", "veryfast", "-movflags", "+faststart"],
+            quality=None, pixelformat="yuv420p", macro_block_size=2,
+            output_params=["-crf", str(crf), "-preset", "veryfast", "-movflags", "+faststart"],
         )
 
     def add(self, frame):
@@ -178,14 +180,15 @@ class _Writer:
         h, w = f.shape[:2]
         if h % 2 or w % 2:                      # yuv420p needs even dimensions
             f = f[: h - h % 2, : w - w % 2]
+        f_copy = f.copy()
         if self.first is None:
-            self.first = f
+            self.first = f_copy
+        self.last = f_copy
         self._w.append_data(f)
         self.n += 1
 
     def close(self):
         self._w.close()
-
 
 class VideoRecorder:
     """
@@ -208,33 +211,71 @@ class VideoRecorder:
 
     def last_frame(self, stream: str) -> Optional[np.ndarray]:
         w = self._writers.get(stream)
-        return None if w is None else w.first
+        return None if w is None or w.last is None else w.last.copy()
 
     def finalize(self, outcome: str) -> dict:
         """Close, rename <tag>.part.mp4 -> <tag>_<outcome>.mp4, write posters."""
         files = {}
-        for stream, w in self._writers.items():
-            w.close()
-            final = w.path.with_name(f"{self.tag}_{outcome}.mp4")
-            if final.exists():
-                final.unlink()
-            w.path.rename(final)
-            poster = final.with_suffix(".jpg")
-            if w.first is not None:
-                Image.fromarray(w.first).save(poster, quality=88)
-            files[stream] = {"video": str(final.relative_to(self.root)),
-                             "poster": str(poster.relative_to(self.root)),
-                             "frames": w.n}
+        items = list(self._writers.items())
         self._writers.clear()
+        created: list[Path] = []
+        idx = 0
+        closed = False
+        try:
+            for idx, (stream, w) in enumerate(items):
+                closed = False
+                w.close()
+                closed = True
+                for stale in w.path.parent.glob(f"{self.tag}_*.mp4"):
+                    stale.unlink(missing_ok=True)
+                for stale in w.path.parent.glob(f"{self.tag}_*.jpg"):
+                    stale.unlink(missing_ok=True)
+                final = w.path.with_name(f"{self.tag}_{outcome}.mp4")
+                w.path.rename(final)
+                created.append(final)
+                poster = final.with_suffix(".jpg")
+                
+                if w.first is not None:
+                    created.append(poster)
+                    Image.fromarray(w.first).save(poster, quality=88)
+                files[stream] = {"video": str(final.relative_to(self.root)),
+                                 "poster": str(poster.relative_to(self.root)),
+                                 "frames": w.n}
+        except BaseException:
+            # Remove outputs created in this call (including a partial poster file).
+            for p in created:
+                try:
+                    p.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            # Close any remaining writers and delete their .part.mp4 files.
+            for j in range(idx, len(items)):
+                _, w = items[j]
+                if j > idx or not closed:
+                    try:
+                        w.close()
+                    except Exception:
+                        pass
+                try:
+                    w.path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise
         return files
 
     def abort(self):
-        for w in self._writers.values():
-            try:
-                w.close()
-            finally:
-                w.path.unlink(missing_ok=True)
-        self._writers.clear()
+        try:
+            for w in self._writers.values():
+                try:
+                    w.close()
+                except Exception:
+                    pass
+                try:
+                    w.path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        finally:
+            self._writers.clear()
 
 
 def append_manifest(video_root: Path, entry: dict, run_info: dict):
@@ -245,5 +286,11 @@ def append_manifest(video_root: Path, entry: dict, run_info: dict):
     data["run"] = run_info
     data["episodes"] = [e for e in data["episodes"] if e["episode"] != entry["episode"]] + [entry]
     data["episodes"].sort(key=lambda e: e["episode"])
+
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(data, indent=2))
+    tmp = p.with_suffix(".tmp.json")
+    with open(tmp, "w") as f:
+        f.write(json.dumps(data, indent=2))
+        f.flush()
+        os.fsync(f.fileno())
+    tmp.replace(p)
