@@ -83,15 +83,19 @@ def slug_for(ze, args) -> str:
     # Mirrors the CameraPerturbation / ScenePerturbation construction in
     # zeroshot_eval.main(). If main() changes, update this together with it.
     from run_naming import condition_slug
+    from scene_params import language_instruction_for
+    override = args.instruction_override
+    if override is None and args.prompt_color is not None:
+        override = language_instruction_for(args.prompt_color)
     cam = ze.CameraPerturbation(
         blackout_mode=args.blackout_mode, position_target=args.pos_target,
         position_offset=tuple(args.pos_offset), tilt_target=args.tilt_target,
         tilt_deg=args.tilt_deg, blank_fill=args.blank_fill, camera_slots=args.camera_slots)
     scn = ze.ScenePerturbation(
         cube_color=args.cube_color, cube_position_preset=args.cube_pos,
-        spheres=ze.SPHERE_PRESETS[args.spheres])
+        spheres=ze.SPHERE_PRESETS[args.spheres],
+        instruction_override=override)
     return condition_slug(cam, scn)
-
 
 def section_sweep(ze):
     import contextlib, io

@@ -118,7 +118,7 @@ def test_all():
     for key in ("outcome_code_hash", "versions", "metric_config", "matched_eval_set",
                 "n_action_steps", "loop_mode", "failure_modes", "timing"):
         assert key in sc, key
-    assert sc["loop_mode"] == "closed_loop" and results["50"][1]["loop_mode"] == "open_loop"
+    assert sc["loop_mode"] == "closed_loop" and results["50"][1]["loop_mode"] == "chunk_open_loop"
     tr = np.load(TMP / "chunk_k10" / "trajectories.npz")
     assert tr["qpos"].shape[1] == 6 and len(tr["episode"]) == len(tr["t"])
     assert int(tr["replan"].sum()) == sum(int(r["n_replans"]) for r in rc)
