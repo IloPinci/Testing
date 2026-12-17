@@ -102,15 +102,15 @@ def holm_family(slug: str) -> str:
         slot swaps, decoupled prompt-color controls, 2+/3-cam ablations).
     """
     if slug == "nominal":
-        return "none"
+        return "nominal"
     if (
         slug in MULTI_CAM_CONTROL_SLUGS
-        or slug.startswith(("gray-", "noise-", "swap-", "abs-", "prompt-"))
-        or slug.endswith("-ghost")
+        or slug.startswith("swap-")
+        or slug.endswith(("-gray", "-noise", "-ghost"))
+        or "prompt-" in slug
     ):
         return "secondary"
     return "primary"
-
 
 #                                                                           
 #  Loading + provenance
@@ -219,9 +219,21 @@ def provenance(runs: dict, allow_mismatch: bool, out: Path,
         for m in MUST_MATCH:
             if json.dumps(s.get(m), sort_keys=True) != json.dumps(ref.get(m), sort_keys=True):
                 problems.append(f"k={r.k} {r.slug}: {m} = {s.get(m)!r} differs from {ref.get(m)!r}")
+        
         violations = s.get("consistency_violations") or {}
-        if any(int(v) > 0 for v in violations.values()):
-            problems.append(f"k={r.k} {r.slug}: metric consistency violations {violations}")
+        hard_violations = {
+            name: int(v)
+            for name, v in violations.items()
+            if name != "success_without_grasp" and int(v) > 0
+        }
+        pushed_count = int(violations.get("success_without_grasp", 0))
+        if hard_violations:
+            problems.append(f"k={r.k} {r.slug}: metric consistency violations {hard_violations}")
+        if pushed_count > 0:
+            lines.append(
+                f"  [note] k={r.k} {r.slug}: {pushed_count} pushed success(es) "
+                f"(success_without_grasp; inspect video/co_moving)"
+            )
         if s.get("git_dirty"):
             problems.append(f"k={r.k} {r.slug}: produced from a dirty git tree")
         if s.get("spawn_source") == "random":

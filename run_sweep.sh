@@ -47,10 +47,11 @@ CONDITION_SET="${CONDITION_SET:-core}"
 VIDEO_ARGS="${VIDEO_ARGS:---video_episodes 0-4}"
 EVAL="${EVAL_SCRIPT:-$SCRIPT_DIR/zeroshot_eval.py}"
 
-RUN_DIR="${SCRIPT_DIR}/runs/${RUN_ROOT_TAG}"
+RUN_DIR="${WORKSPACE_DIR}/runs/${RUN_ROOT_TAG}"
 LOG_DIR="${RUN_DIR}/sweep_logs"
 SWEEP_LOG="${RUN_DIR}/sweep_log.csv"
 SMOKE_DIR="/tmp/sweep_smoke_${RUN_ROOT_TAG}"
+
 mkdir -p "$LOG_DIR" "$SMOKE_DIR"
 [ -f "$SWEEP_LOG" ] || echo "timestamp,condition,horizon,extra_args,status,elapsed_sec,log_file" > "$SWEEP_LOG"
 

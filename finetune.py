@@ -159,7 +159,11 @@ def build_command(args, dataset_dir: Path) -> list[str]:
         cmd.append(f"--wandb.project={args.wandb_project}")
 
     if args.resume:
-        resume_cfg = Path(args.resume_from or out_dir / "lerobot" / "checkpoints" / "last" / "pretrained_model" / "train_config.json")
+        default_cfg = (
+            Path(args.out_dir) / "lerobot" / "checkpoints" / "last"
+            / "pretrained_model" / "train_config.json"
+        )
+        resume_cfg = Path(args.resume_from) if args.resume_from else default_cfg
         if not resume_cfg.is_file():
             sys.exit(f"[error] --resume requires train_config.json, not found at: {resume_cfg}")
         cmd.extend(["--resume=true", f"--config_path={resume_cfg}"])
@@ -267,6 +271,9 @@ def main():
     parser.add_argument("--cpu",           action="store_true",
                         help="Force CPU — very slow, for debugging only")
     parser.add_argument("--resume",        action="store_true")
+    parser.add_argument("--resume_from",   default=None,
+                        help="Optional path to train_config.json when using --resume. "
+                             "Defaults to <out_dir>/lerobot/checkpoints/last/pretrained_model/train_config.json.")
     args = parser.parse_args()
 
     if args.out_dir is None and args.run_root is None:

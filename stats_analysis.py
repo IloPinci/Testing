@@ -202,7 +202,7 @@ def decompose(records):
     # the pipeline (you cannot place a cube you never lifted, and you
     # cannot lift a cube you never reached). Any violation means the
     # sub-goal latching logic has a bug.
-    raw = "reached_raw" in records[0] and "grasped_raw" in records[0]
+    raw = bool(records) and "reached_raw" in records[0] and "grasped_raw" in records[0]
     if raw:
         # Protocol v2: raw latches, so this check CAN fail and is informative.
         records_cc = [{"episode": r["episode"], "placed": r.get("success_strict"),
@@ -213,12 +213,16 @@ def decompose(records):
         records_cc = records
     violations = {"placed_without_lifted": 0, "placed_without_reached": 0,
                   "lifted_without_reached": 0}
+    pushed_episodes = []
     bad_episodes = []
     for r in records_cc:
         v = []
         if r["placed"] and not r["lifted"]:
             violations["placed_without_lifted"] += 1
-            v.append("placed_without_lifted")
+            if raw:
+                pushed_episodes.append(r["episode"])
+            else:
+                v.append("placed_without_lifted")
         if r["placed"] and not r["reached"]:
             violations["placed_without_reached"] += 1
             v.append("placed_without_reached")
@@ -231,6 +235,8 @@ def decompose(records):
     result["consistency_check"] = {
         "uses_raw_latches": raw,
         "violations": violations,
+        "pushed_success_count": len(pushed_episodes),
+        "pushed_episodes": pushed_episodes[:20],
         "total_violating_episodes": len(bad_episodes),
         "bad_episodes": bad_episodes[:20],  # cap for readability
     }
@@ -279,8 +285,12 @@ def print_describe(result, label=""):
     if not cc["uses_raw_latches"]:
         print("    (v1 CSV: sub-goals were forced monotone before writing — this check "
               "is uninformative by construction)")
+    if cc.get("pushed_success_count", 0) > 0:
+        print(f"    [NOTE] {cc['pushed_success_count']} pushed success(es) "
+              f"(strict success without grasp; not treated as a latch bug): "
+              f"episodes {cc['pushed_episodes'][:5]}")
     if cc["total_violating_episodes"] == 0:
-        print(f"    OK — no episode violates reached <= lifted <= placed ordering.")
+        print(f"    OK — no episode violates grasp/reach ordering.")
     else:
         print(f"    [WARNING] {cc['total_violating_episodes']} episode(s) violate expected "
               f"sub-goal ordering: {cc['violations']}")
@@ -569,7 +579,6 @@ def print_compare(out, label_a="A", label_b="B"):
         lo, hi = r["ci95"]
         print(f"  {'Retention (B / A)':<22} = {r['point']:.1%}   95% CI [{lo:.1%}, {hi:.1%}]")
 
-#                                                                           
 
 #                                                                           
 #  CLI
