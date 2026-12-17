@@ -32,10 +32,16 @@ import torch
 from scene_params import (
     CUBE_COLORS, DEFAULT_CUBE_COLOR, IMG_RES, WITNESS_RES,
     CameraPerturbation, NOMINAL_PERTURBATION,
+    ScenePerturbation, NOMINAL_SCENE,
     SphereConfig,
 )
 
 _ROLE_TO_CAM_KEY = {"context": "camera1", "wrist": "camera2", "top": "camera3"}
+SIM_DT       = 0.01
+TABLE_HEIGHT = 0.8
+ARM_DOFS     = np.arange(5)
+GRIPPER_DOF  = np.array([5])
+JAW_LINK     = "moving_jaw_so101_v1"
 
 
 #                                                                               
@@ -335,6 +341,79 @@ def attach_witness_cameras_with_robot(scene, so101, table_height: float) -> dict
     print(f"[witness cameras] context + wrist + top at {WITNESS_RES[1]}×{WITNESS_RES[0]}")
     return {"witness_context": w_context, "witness_wrist": w_wrist, "witness_top": w_top}
 
+#  
+# Scene builder
+#  
+def build_scene(
+    xml_path: str,
+    perturbation: CameraPerturbation = NOMINAL_PERTURBATION,
+    scene_perturbation: ScenePerturbation = NOMINAL_SCENE,
+    with_witness: bool = False,
+    with_probe: bool = False,
+    gs_seed: int = 0,
+):
+    """
+    Single source of truth for Genesis scene creation, cameras, controller
+    gains, and gripper friction (used by data collection, eval, and oracle).
+
+    Returns (scene, so101, cube, target_zone, sphere_entities,
+             training_cams, witness_cams|None, probe_cams|None, table_height).
+    """
+    gs.init(backend=gs.gpu, seed=gs_seed)
+    scene = gs.Scene(
+        show_FPS=False,
+        sim_options=gs.options.SimOptions(dt=SIM_DT, substeps=16),
+        rigid_options=gs.options.RigidOptions(
+            constraint_solver=gs.constraint_solver.Newton,
+            iterations=100, tolerance=1e-9,
+            constraint_timeconst=0.006,
+            enable_self_collision=True, box_box_detection=True,
+        ),
+        vis_options=gs.options.VisOptions(
+            show_world_frame=False, show_cameras=False,
+            ambient_light=(0.25, 0.25, 0.25),
+            lights=[
+                {"type": "directional", "dir": (-0.5, -0.5, -1.0),
+                 "intensity": 8.0, "color": (1.0, 0.97, 0.90)},
+                {"type": "directional", "dir": (0.5, 0.5, -0.5),
+                 "intensity": 2.5, "color": (0.6, 0.7, 1.0)},
+            ],
+        ),
+        renderer=gs.renderers.Rasterizer(),
+        show_viewer=False,
+    )
+    scene.add_entity(gs.morphs.Plane())
+
+    table_height = TABLE_HEIGHT
+    cube, target_zone, sphere_entities = build_environment(
+        scene, table_height,
+        cube_color=scene_perturbation.cube_color,
+        spheres=scene_perturbation.spheres,
+    )
+    so101 = scene.add_entity(gs.morphs.MJCF(file=xml_path, pos=(0.0, 0.0, table_height)))
+
+    training_cams = attach_cameras(scene, so101, table_height, perturbation=perturbation)
+    witness_cams = (attach_witness_cameras_with_robot(scene, so101, table_height)
+                    if with_witness else None)
+    probe_cams = (attach_cameras(scene, so101, table_height, perturbation=NOMINAL_PERTURBATION)
+                  if with_probe else None)
+
+    scene.build()
+
+    so101.set_dofs_kp(np.array([4000, 4000, 3000, 2000, 2000]), dofs_idx_local=ARM_DOFS)
+    so101.set_dofs_kv(np.array([400,  400,  300,  200,  200]),  dofs_idx_local=ARM_DOFS)
+    so101.set_dofs_kp(np.array([800.0]), dofs_idx_local=GRIPPER_DOF)
+    so101.set_dofs_kv(np.array([80.0]),  dofs_idx_local=GRIPPER_DOF)
+    so101.set_dofs_force_range(
+        lower=np.array([-100.0]), upper=np.array([100.0]),
+        dofs_idx_local=GRIPPER_DOF,
+    )
+    for link_name in ["gripper", JAW_LINK]:
+        so101.get_link(link_name).set_friction(5.0)
+
+    return (scene, so101, cube, target_zone, sphere_entities,
+            training_cams, witness_cams, probe_cams, table_height)
+
 
 #                                                                               
 #  Geometry helpers
@@ -492,7 +571,7 @@ def main():
     """
     import argparse
     from oracle_direct import collect_demonstrations
-    from scene_params import ScenePerturbation, SPHERE_PRESETS, NOMINAL_SCENE
+    from scene_params import SPHERE_PRESETS
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--seed", type=int, default=None,
@@ -546,62 +625,15 @@ def main():
     # gs.init's seed controls Genesis-internal stochastic elements (if any);
     # kept equal to the dataset-generation seed for a single reproducible
     # number, falling back to a fixed default only when --seed is omitted.
-    gs.init(backend=gs.gpu, seed=(args.seed if args.seed is not None else 42))
-
-    scene = gs.Scene(
-        sim_options=gs.options.SimOptions(dt=0.01, substeps=16),
-        rigid_options=gs.options.RigidOptions(
-            constraint_solver=gs.constraint_solver.Newton,
-            iterations=100, tolerance=1e-9,
-            constraint_timeconst=0.006,
-            enable_self_collision=True, box_box_detection=True,
-        ),
-        vis_options=gs.options.VisOptions(
-            show_world_frame=False, world_frame_size=0.5, show_cameras=False,
-            ambient_light=(0.25, 0.25, 0.25),
-            lights=[
-                {"type": "directional", "dir": (-0.5, -0.5, -1.0),
-                 "intensity": 8.0, "color": (1.0, 0.97, 0.90)},
-                {"type": "directional", "dir": (0.5, 0.5, -0.5),
-                 "intensity": 2.5, "color": (0.6, 0.7, 1.0)},
-            ],
-        ),
-        renderer=gs.renderers.Rasterizer(),
-        show_viewer=False,
+    (scene, so101, cube, target_zone, sphere_entities,
+     training_cams, witness_cams, _, table_height) = build_scene(
+        xml_path=xml_path,
+        perturbation=NOMINAL_PERTURBATION,
+        scene_perturbation=scene_pert,
+        with_witness=True,
+        with_probe=False,
+        gs_seed=(args.seed if args.seed is not None else 42),
     )
-
-    scene.add_entity(gs.morphs.Plane())
-
-    table_height = 0.8
-    cube, target_zone, sphere_entities = build_environment(
-        scene, table_height,
-        cube_color=scene_pert.cube_color,
-        spheres=scene_pert.spheres,
-    )
-
-    so101 = scene.add_entity(
-        gs.morphs.MJCF(file=xml_path, pos=(0.0, 0.0, table_height))
-    )
-
-    training_cams = attach_cameras(scene, so101, table_height)
-    witness_cams  = attach_witness_cameras_with_robot(scene, so101, table_height)
-
-    scene.build()
-
-    # Controller gains tuned for the SO-101 at this table height
-    arm_dofs    = np.arange(5)
-    gripper_dof = np.array([5])
-    so101.set_dofs_kp(np.array([4000, 4000, 3000, 2000, 2000]), dofs_idx_local=arm_dofs)
-    so101.set_dofs_kv(np.array([400,  400,  300,  200,  200]),  dofs_idx_local=arm_dofs)
-    so101.set_dofs_kp(np.array([800.0]), dofs_idx_local=gripper_dof)
-    so101.set_dofs_kv(np.array([80.0]),  dofs_idx_local=gripper_dof)
-    so101.set_dofs_force_range(
-        lower=np.array([-100.0]), upper=np.array([100.0]),
-        dofs_idx_local=gripper_dof,
-    )
-    # Higher friction on the gripper links improves grasp stability
-    for link_name in ["gripper", "moving_jaw_so101_v1"]:
-        so101.get_link(link_name).set_friction(5.0)
 
     def success_fn(c, tz, th):
         return is_success(c, tz, th, radius=0.05, min_height=0.005)

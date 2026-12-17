@@ -116,13 +116,14 @@ OUTCOME_SOURCE_FILES = ("zeroshot_eval.py", "episode_metrics.py",
 #                                                                               
 #  Rollout constants
 #                                                                               
-SIM_DT       = 0.01  # must match SimOptions(dt=...) in build_scene
+SIM_DT       = _setup.SIM_DT
 HOLD_STEPS   = 10    # simulator steps per policy step -> 10 Hz, = dataset FPS
 POLICY_DT    = SIM_DT * HOLD_STEPS
-ARM_DOFS     = np.arange(5)
-GRIPPER_DOF  = np.array([5])
-JAW_LINK     = "moving_jaw_so101_v1"     # same link the oracle's IK targets
+ARM_DOFS     = _setup.ARM_DOFS
+GRIPPER_DOF  = _setup.GRIPPER_DOF
+JAW_LINK     = _setup.JAW_LINK
 ROLES        = (("context", "camera1"), ("wrist", "camera2"), ("top", "camera3"))
+build_scene  = _setup.build_scene
 
 
 #                                                                               
@@ -250,67 +251,6 @@ class SmolVLAAgent:
 #                                                                               
 #  Scene
 #                                                                               
-
-def build_scene(xml_path: str, perturbation: CameraPerturbation = NOMINAL_PERTURBATION,
-                scene_perturbation: ScenePerturbation = NOMINAL_SCENE,
-                with_witness: bool = False, with_probe: bool = False):
-    """
-    Returns (scene, so101, cube, target_zone, sphere_entities,
-             training_cams, witness_cams|None, probe_cams|None, table_height).
-    Extra cameras never affect physics or the training cameras' images.
-    """
-    gs.init(backend=gs.gpu, seed=0)
-    scene = gs.Scene(
-        show_FPS=False, 
-        sim_options=gs.options.SimOptions(dt=SIM_DT, substeps=16),
-        rigid_options=gs.options.RigidOptions(
-            constraint_solver=gs.constraint_solver.Newton,
-            iterations=100, tolerance=1e-9,
-            constraint_timeconst=0.006,
-            enable_self_collision=True, box_box_detection=True,
-        ),
-        vis_options=gs.options.VisOptions(
-            show_world_frame=False, show_cameras=False,
-            ambient_light=(0.25, 0.25, 0.25),
-            lights=[
-                {"type": "directional", "dir": (-0.5, -0.5, -1.0),
-                 "intensity": 8.0, "color": (1.0, 0.97, 0.90)},
-                {"type": "directional", "dir": (0.5, 0.5, -0.5),
-                 "intensity": 2.5, "color": (0.6, 0.7, 1.0)},
-            ],
-        ),
-        renderer=gs.renderers.Rasterizer(),
-        show_viewer=False,
-    )
-    scene.add_entity(gs.morphs.Plane())
-
-    table_height = 0.8
-    cube, target_zone, sphere_entities = build_environment(
-        scene, table_height,
-        cube_color=scene_perturbation.cube_color,
-        spheres=scene_perturbation.spheres,
-    )
-    so101 = scene.add_entity(gs.morphs.MJCF(file=xml_path, pos=(0.0, 0.0, table_height)))
-
-    training_cams = attach_cameras(scene, so101, table_height, perturbation=perturbation)
-    witness_cams = attach_witness_cameras_with_robot(scene, so101, table_height) if with_witness else None
-    probe_cams = (attach_cameras(scene, so101, table_height, perturbation=NOMINAL_PERTURBATION)
-                  if with_probe else None)
-
-    scene.build()
-
-    so101.set_dofs_kp(np.array([4000, 4000, 3000, 2000, 2000]), dofs_idx_local=ARM_DOFS)
-    so101.set_dofs_kv(np.array([400, 400, 300, 200, 200]), dofs_idx_local=ARM_DOFS)
-    so101.set_dofs_kp(np.array([800.0]), dofs_idx_local=GRIPPER_DOF)
-    so101.set_dofs_kv(np.array([80.0]), dofs_idx_local=GRIPPER_DOF)
-    so101.set_dofs_force_range(lower=np.array([-100.0]), upper=np.array([100.0]),
-                               dofs_idx_local=GRIPPER_DOF)
-    for link_name in ["gripper", JAW_LINK]:
-        so101.get_link(link_name).set_friction(5.0)
-
-    return (scene, so101, cube, target_zone, sphere_entities,
-            training_cams, witness_cams, probe_cams, table_height)
-
 
 def resolve_spawns(n: int, scene_perturbation: ScenePerturbation,
                    matched_pairs: list | None, seed: int):
