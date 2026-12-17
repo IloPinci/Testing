@@ -226,6 +226,16 @@ def provenance(runs: dict, allow_mismatch: bool, out: Path,
             problems.append(f"k={r.k} {r.slug}: produced from a dirty git tree")
         if s.get("spawn_source") == "random":
             problems.append(f"k={r.k} {r.slug}: no matched eval set (unpaired)")
+        if r.slug == "nominal":
+            divs = r.col("probe_div_mean")
+            valid = divs[~np.isnan(divs)]
+            if len(valid) and float(np.max(np.abs(valid))) > 1e-3:
+                problems.append(
+                    f"k={r.k} nominal: probe_div_mean max={float(np.max(np.abs(valid))):.5f} (> 1e-3)"
+                )
+            mad = s.get("pixel_mad_step0") or {}
+            if any(float(v) > 0.0 for v in mad.values()):
+                problems.append(f"k={r.k} nominal: nonzero probe pixel_mad_step0={mad}")
 
     lines.append("")
     lines += ["PROBLEMS:"] + [f"  - {p}" for p in problems] if problems else ["provenance: OK"]
@@ -802,8 +812,7 @@ def fig_shapley(rows, figdir):
     ax.legend(fontsize=7)
     _save(fig, figdir, "fig12_camera_shapley")
 
-
-#                                                                           
+                                                                         
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

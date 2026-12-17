@@ -56,7 +56,7 @@ mkdir -p "$LOG_DIR" "$SMOKE_DIR"
 
 #          Condition sets: "label|extra args"                                                                                                                                                         
 CORE=(
-    "nominal|--blackout_mode none"
+    "nominal|--blackout_mode none --probe_nominal"
     # camera pose (wrist) + counterfactual nominal probe for Fig. 11
     "wpos-3.0cm|--pos_target wrist --pos_offset -0.03 0 0 --probe_nominal"
     "wpos+1.5cm|--pos_target wrist --pos_offset 0.015 0 0 --probe_nominal"
@@ -206,5 +206,7 @@ FAILED_COUNT=$(grep -c ',FAILED,\|,SMOKE_FAILED,' "$SWEEP_LOG" || true)
 if [ "${FAILED_COUNT:-0}" -gt 0 ]; then
     echo "[warn] ${FAILED_COUNT} run(s) failed -- inspect logs before analysis."
 else
-    echo "Next: PYTHONPATH=icra python icra/analyze_paper.py --run_root icra/runs/${RUN_ROOT_TAG} --checkpoint_id <id> --metric success_strict"
+    EXPECTED_SLUGS=$(printf '%s\n' "${CONDITIONS[@]}" | cut -d'|' -f1 | paste -sd, -)
+    CKPT_FLAG="${CKPT_ID:+--checkpoint_id ${CKPT_ID} }"
+    echo "Next: PYTHONPATH=icra python icra/analyze_paper.py --run_root ${RUN_DIR} ${CKPT_FLAG}--metric success_strict --expected_slugs ${EXPECTED_SLUGS}"
 fi
