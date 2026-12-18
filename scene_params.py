@@ -83,6 +83,26 @@ CUBE_POSITIONS: dict[str, dict] = {
 OOD_POSITIONS = CUBE_POSITIONS
 
 
+# Random-spawn distribution (used when no cube_position_preset is set). These
+# are the SINGLE SOURCE OF TRUTH for the spawn distribution: resolve_spawn()
+# samples from them, oracle_direct.py records them in generation_manifest.json,
+# and finetune.py fails loudly if a dataset's manifest disagrees with them
+# (guard against dataset <-> current-code drift).
+RANDOM_SPAWN_CENTRE_CUBE   = (0.24, 0.00)   # matches CUBE_POSITIONS["nominal"]["cube_xy"]
+RANDOM_SPAWN_CENTRE_TARGET = (0.15, -0.15)  # matches CUBE_POSITIONS["nominal"]["target_xy"]
+RANDOM_SPAWN_JITTER_CUBE   = 0.04           # ± m, per axis (uniform)
+RANDOM_SPAWN_JITTER_TARGET = 0.05           # ± m, per axis (uniform)
+RANDOM_SPAWN_MIN_SEP       = 0.12           # m, cube-target rejection distance
+
+SPAWN_SAMPLING = {
+    "cube_centre_xy":   list(RANDOM_SPAWN_CENTRE_CUBE),
+    "target_centre_xy": list(RANDOM_SPAWN_CENTRE_TARGET),
+    "jitter_cube_m":    RANDOM_SPAWN_JITTER_CUBE,
+    "jitter_target_m":  RANDOM_SPAWN_JITTER_TARGET,
+    "min_sep_m":        RANDOM_SPAWN_MIN_SEP,
+}
+
+
 #                                                                           
 #!  Distractor sphere configuration
 #                                                                           
@@ -285,16 +305,16 @@ class ScenePerturbation:
     def resolve_spawn(
         self,
         rng: np.random.Generator,
-        min_sep: float = 0.12,
+        min_sep: float = RANDOM_SPAWN_MIN_SEP,
         max_tries: int = 50,
     ) -> Tuple[np.ndarray, np.ndarray]:
         """
         Return (cube_xy, target_xy) as (2,) float arrays.
- 
+
         If cube_position_preset is set, returns the fixed values from
-        CUBE_POSITIONS with no randomisation.  Otherwise draws uniformly
-        around the nominal centre and retries until cube and target are
-        at least min_sep apart.
+        CUBE_POSITIONS with no randomisation. Otherwise draws uniformly
+        around the RANDOM_SPAWN_* centres and retries until cube and target
+        are at least min_sep apart.
         """
         if self.cube_position_preset is not None:
             preset = CUBE_POSITIONS[self.cube_position_preset]
@@ -306,13 +326,16 @@ class ScenePerturbation:
         # Randomised spawn: jitter ±4 cm for cube, ±5 cm for target.
         # Rejection-sample until the two objects are not overlapping.
         for _ in range(max_tries):
-            cube_xy   = np.array([0.24, 0.00]) + rng.uniform(-0.04,  0.04, 2)
-            target_xy = np.array([0.15, -0.15]) + rng.uniform(-0.05,  0.05, 2)
+            cube_xy   = (np.array(RANDOM_SPAWN_CENTRE_CUBE)
+                         + rng.uniform(-RANDOM_SPAWN_JITTER_CUBE, RANDOM_SPAWN_JITTER_CUBE, 2))
+            target_xy = (np.array(RANDOM_SPAWN_CENTRE_TARGET)
+                         + rng.uniform(-RANDOM_SPAWN_JITTER_TARGET, RANDOM_SPAWN_JITTER_TARGET, 2))
             if np.linalg.norm(cube_xy - target_xy) >= min_sep:
                 return cube_xy, target_xy
 
         # Fallback if rejection sampling exhausted (should be extremely rare)
-        return np.array([0.24, 0.00]), np.array([0.15, -0.15])
+        return (np.array(RANDOM_SPAWN_CENTRE_CUBE),
+                np.array(RANDOM_SPAWN_CENTRE_TARGET))
 
 
 # Convenience instance: no perturbation applied

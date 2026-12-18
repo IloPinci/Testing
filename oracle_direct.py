@@ -38,7 +38,7 @@ from scene_params import (
     language_instruction_for, DEFAULT_CUBE_COLOR,
     CameraPerturbation, NOMINAL_PERTURBATION,
     ScenePerturbation, NOMINAL_SCENE,
-    SphereConfig,
+    SphereConfig, SPAWN_SAMPLING,
 )
 
 try:
@@ -68,6 +68,18 @@ _KEY_TO_ROLE = {v: k for k, v in _CAM_REMAP.items()}
 # Joint index slices used for arm vs. gripper control
 _ARM_DOFS    = np.arange(5)
 _GRIPPER_DOF = np.array([5])
+
+
+def _code_sha16(names) -> dict:
+    """First 16 hex chars of the sha256 of each sibling script (drift guard)."""
+    import hashlib
+    here = Path(__file__).resolve().parent
+    out = {}
+    for name in names:
+        p = here / name
+        if p.exists():
+            out[name] = hashlib.sha256(p.read_bytes()).hexdigest()[:16]
+    return out
 
 
 def make_features(img_h: int = IMG_RES[0], img_w: int = IMG_RES[1]) -> dict:
@@ -677,6 +689,18 @@ def collect_demonstrations(
         "fps": fps,
         "img_h": img_h,
         "img_w": img_w,
+        # Spawn-distribution constants actually in effect (drift guard: the
+        # finetune pre-flight compares these against current scene_params.py).
+        "spawn_sampling": {
+            **SPAWN_SAMPLING,
+            "cube_position_preset": scene_perturbation.cube_position_preset,
+        },
+        # Code state at collection time (drift guard, same idea as the eval's
+        # outcome_code_hash): analysis must not mix datasets collected under
+        # different scene/oracle code.
+        "scene_code_sha256": _code_sha16(
+            ("scene_params.py", "oracle_direct.py", "two_camera_setup.py")
+        ),
     }
     import json as _json
     (out_dir / "generation_manifest.json").write_text(_json.dumps(manifest, indent=2))

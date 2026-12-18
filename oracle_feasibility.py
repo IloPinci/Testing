@@ -76,7 +76,8 @@ def main(argv=None):
     rows = []
     for ep in range(a.n):
         cxy, txy = spawns[ep]
-        ze.reset_episode(scene, so101, cube, target_zone, th, cxy, txy, scene_p, spheres)
+        cube_speed_step0 = ze.reset_episode(scene, so101, cube, target_zone, th,
+                                            cxy, txy, scene_p, spheres)
 
         monitor = EpisodeMonitor(th, cfg)
         target_p = ze._np(target_zone.get_pos())
@@ -111,13 +112,15 @@ def main(argv=None):
             "oracle_grasped_raw": m["grasped_raw"],
             "oracle_min_grasp_dist": m["min_grasp_dist"],
             "oracle_failure_mode": m["failure_mode"],
+            "cube_speed_step0": round(float(cube_speed_step0), 5),
             "cube_x": float(cxy[0]), "cube_y": float(cxy[1]),
             "target_x": float(txy[0]), "target_y": float(txy[1]),
             **sphere_geometry(scene_p.spheres, cxy, txy),
         })
         print(
             f"{ep:4d} strict={m['success_strict']} reach={m['reached_raw']} "
-            f"grasp={m['grasped_raw']} min_d={m['min_grasp_dist']:.4f}",
+            f"grasp={m['grasped_raw']} min_d={m['min_grasp_dist']:.4f} "
+            f"v0={cube_speed_step0:.4f}",
             flush=True,
         )
 
@@ -133,6 +136,11 @@ def main(argv=None):
                   "oracle_reached_raw", "oracle_grasped_raw")
     }
     s["oracle_min_grasp_dist_p95"] = float(np.percentile([r["oracle_min_grasp_dist"] for r in rows], 95))
+    s["cube_speed_step0_max"] = float(max(r["cube_speed_step0"] for r in rows))
+    if s["cube_speed_step0_max"] > 0.01:
+        print(f"[warn] cube_speed_step0 max = {s['cube_speed_step0_max']:.3f} m/s: the "
+              f"initial state is not at rest; lengthen the settle in reset_episode or "
+              f"reset rigid-body velocities (shared with the eval protocol).")
     out.with_suffix(".json").write_text(json.dumps({
         "scene_perturbation": scene_p.label,
         "reach_radius": a.reach_radius,

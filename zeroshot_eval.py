@@ -54,6 +54,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import inspect
 import json
 import os
 import platform
@@ -144,7 +145,11 @@ class SmolVLAAgent:
 
     The noise is drawn with policy.model.sample_noise() using the same shape
     sample_actions() would use, so the RNG stream is consumed identically to
-    the select_action path. Each forward pass gets a CLONE of the noise:
+    the select_action path. When sample_noise() accepts a generator argument
+    (set_episode_seed), the noise comes from a DEDICATED per-episode generator
+    instead of the global torch RNG, so no hidden consumer (Genesis render
+    path, library internal, cuBLAS init) can shift the noise stream mid-
+    episode. Each forward pass gets a CLONE of the noise:
     LeRobot's Euler integrator updates x_t (= the noise tensor) in place.
 
     backend="select_action": the previous behaviour (observation built and
@@ -176,6 +181,24 @@ class SmolVLAAgent:
               f"backend={backend}  empty_cameras={getattr(cfg, 'empty_cameras', 'n/a')}")
         self._queue: list[np.ndarray] = []
         self._step = 0
+        self._ep_seed: int | None = None
+        self._noise_gen: torch.Generator | None = None
+        self._sample_noise_takes_generator = "generator" in inspect.signature(
+            self.policy.model.sample_noise).parameters
+        if not self._sample_noise_takes_generator:
+            print("[warn] sample_noise() has no generator argument: flow-matching "
+                  "noise still comes from the global torch RNG (seeded per episode); "
+                  "any hidden consumer during an episode shifts the stream.")
+
+    def set_episode_seed(self, ep_seed: int):
+        """
+        Give this episode a DEDICATED generator for flow-matching noise, so
+        the stream cannot be shifted by other consumers of the global torch
+        RNG (render paths, library internals, cuBLAS init).
+        """
+        self._ep_seed = ep_seed
+        self._noise_gen = torch.Generator(device=self.device)
+        self._noise_gen.manual_seed(ep_seed)
 
     def reset(self):
         self.policy.reset()
@@ -204,7 +227,11 @@ class SmolVLAAgent:
 
     def _sample_noise(self) -> torch.Tensor:
         cfg = self.policy.config
-        return self.policy.model.sample_noise((1, cfg.chunk_size, cfg.max_action_dim), self.device)
+        shape = (1, cfg.chunk_size, cfg.max_action_dim)
+        if self._noise_gen is not None and self._sample_noise_takes_generator:
+            return self.policy.model.sample_noise(shape, self.device,
+                                                  generator=self._noise_gen)
+        return self.policy.model.sample_noise(shape, self.device)
 
     @torch.no_grad()
     def _chunk(self, images: dict, joint_state: np.ndarray, noise: torch.Tensor) -> np.ndarray:
@@ -285,8 +312,13 @@ def resolve_spawns(n: int, scene_perturbation: ScenePerturbation,
 
 def reset_episode(scene, so101, cube, target_zone, table_height, cube_xy, target_xy,
                   scene_perturbation: ScenePerturbation = NOMINAL_SCENE,
-                  sphere_entities: list | None = None):
-    """Reset robot, cube, target zone and spheres, then settle for 20 steps."""
+                  sphere_entities: list | None = None) -> float:
+    """
+    Reset robot, cube, target zone and spheres, then settle for 20 steps.
+    Returns cube_speed_step0 (m/s): the cube's speed over the LAST settle
+    step, as a detection column for residual motion from the previous
+    episode's terminal state (set_pos teleports without zeroing velocity).
+    """
     home = np.zeros(so101.n_dofs)
     so101.set_dofs_position(home)
     so101.set_dofs_velocity(np.zeros(so101.n_dofs))
@@ -301,10 +333,17 @@ def reset_episode(scene, so101, cube, target_zone, table_height, cube_xy, target
             entity.set_pos(np.array([cfg_s.xy[0], cfg_s.xy[1], table_height + cfg_s.radius]))
             entity.set_quat(np.array([1.0, 0.0, 0.0, 0.0]))
 
+    cube_speed_step0 = 0.0
+    prev_cube = None
     for _ in range(20):
         so101.set_dofs_velocity(np.zeros(so101.n_dofs))
         so101.control_dofs_position(home)
         scene.step()
+        cur = _np(cube.get_pos()).copy()
+        if prev_cube is not None:
+            cube_speed_step0 = float(np.linalg.norm(cur - prev_cube)) / SIM_DT
+        prev_cube = cur
+    return cube_speed_step0
 
 
 #                                                                               
@@ -402,7 +441,8 @@ def run_rollout(agent: SmolVLAAgent, scene, so101, cube, target_zone, training_c
                 ep: int, max_steps: int, metric_cfg: MetricConfig, blank_rng,
                 traj: TrajLog | None = None, recorder: VideoRecorder | None = None,
                 witness_cams: dict | None = None, witness_every: int = 4,
-                probe_cams: dict | None = None, title: str = "") -> dict:
+                probe_cams: dict | None = None, title: str = "",
+                cube_speed_step0: float | None = None) -> dict:
     agent.reset()
     monitor = EpisodeMonitor(table_height, metric_cfg)
     target_p = _np(target_zone.get_pos())
@@ -492,6 +532,8 @@ def run_rollout(agent: SmolVLAAgent, scene, so101, cube, target_zone, training_c
     result = monitor.summary(reason)
     result.update({
         "steps": steps,
+        "cube_speed_step0": (round(float(cube_speed_step0), 5)
+                             if cube_speed_step0 is not None else None),
         "n_replans": n_replans,
         "infer_ms_mean": round(float(np.mean(infer_ms)), 2) if infer_ms else None,
         "probe_div_mean":  round(float(np.mean(probe_divs)), 5) if probe_divs else None,
@@ -990,11 +1032,13 @@ def main(argv=None):
         torch.manual_seed(ep_seed)
         if torch.cuda.is_available():
             torch.cuda.manual_seed_all(ep_seed)
+        agent.set_episode_seed(ep_seed)
         blank_rng = np.random.default_rng(ep_seed)
 
         cube_xy, target_xy = spawns[ep]
-        reset_episode(scene, so101, cube, target_zone, table_height, cube_xy, target_xy,
-                      scene_perturbation, sphere_entities)
+        cube_speed_step0 = reset_episode(scene, so101, cube, target_zone, table_height,
+                                         cube_xy, target_xy, scene_perturbation,
+                                         sphere_entities)
         recorder = VideoRecorder(video_root, f"ep{ep:03d}", crf=args.video_crf) if ep in video_eps else None
 
         traj.clear()
@@ -1004,12 +1048,17 @@ def main(argv=None):
                             perturbation, ep=ep, max_steps=args.max_steps, metric_cfg=metric_cfg,
                             blank_rng=blank_rng, traj=traj, recorder=recorder,
                             witness_cams=witness_cams, witness_every=args.witness_every,
-                            probe_cams=probe_cams, title=title)
+                            probe_cams=probe_cams, title=title,
+                            cube_speed_step0=cube_speed_step0)
         except BaseException:
             if recorder is not None:
                 recorder.abort()
             raise
         ep_sec = time.perf_counter() - t_ep
+        if cube_speed_step0 > 0.01:
+            print(f"[warn] ep {ep}: cube still moving at t=0 ({cube_speed_step0:.3f} m/s) — "
+                  f"residual motion from the previous episode's terminal state breaks the "
+                  f"identical-initial-state claim; lengthen the settle or reset velocities.")
 
         primary = r["success_strict"] if args.success_metric == "strict" else r["success_carry"]
         row = {
