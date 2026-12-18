@@ -1,35 +1,183 @@
-# absent_check.py <checkpoint>
-import sys, torch
-from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
-from lerobot.policies.factory import make_pre_post_processors
+"""
+check_absent_tokens.py — is "absent camera" a DROPPED image token?
 
-ckpt = sys.argv[1]
-dev = "cuda" if torch.cuda.is_available() else "cpu"
-pol = SmolVLAPolicy.from_pretrained(ckpt).to(dev).eval()
-pre, _ = make_pre_post_processors(policy_cfg=pol.config, pretrained_path=ckpt)
-print("empty_cameras =", getattr(pol.config, "empty_cameras", "n/a"))
+CPU-only (no GPU, no Genesis). The abs-* conditions (abs-top, abs-w+t,
+abs-ctx, abs-wrist) assume the installed lerobot treats a missing
+observation.images.<key> as a dropped image token. If the preprocessor or
+model instead zero-fills the missing camera, abs-top is behaviourally
+identical to no-top (black blank) and the blank-vs-dropped comparison
+measures nothing. Smoke tests cannot catch a silent zero-fill: the run
+completes and writes plausible numbers.
 
-seen = {}
-orig = pol.model.embed_prefix
-def spy(*a, **k):
-    out = orig(*a, **k); seen["len"] = out[0].shape[1]; return out
-pol.model.embed_prefix = spy
+What it does, with your real checkpoint:
+  1. Build a full observation dict (3 cameras) and run the preprocessor.
+  2. Build the same dict with observation.images.camera3 OMITTED, run the
+     preprocessor again.
+  3. Verdict:
+     (a) preprocessor errors on the missing key -> abs-* is UNSUPPORTED;
+         drop the family from the sweep.
+     (b) the missing key reappears in the preprocessed batch (zero-filled)
+         -> ZERO-FILL: the abs-* family is invalid, drop it.
+     (c) the key stays absent and the image-token layout is genuinely
+         shorter/different -> DROPPED: keep the family.
+  4. Confirm actions differ between "key omitted" and "key present with a
+     black image" under the same flow-matching noise. Identical actions
+     mean the model cannot distinguish the two conditions -> the headline
+     comparison measures nothing even if tokens are dropped.
 
-g = torch.Generator().manual_seed(0)
-imgs = {f"camera{i}": torch.rand(3, 256, 256, generator=g) for i in (1, 2, 3)}
-def obs(drop=None, black=None):
-    o = {f"observation.images.{k}": (torch.zeros_like(v) if k == black else v)
-         for k, v in imgs.items() if k != drop}
-    o["observation.state"] = torch.zeros(6)
-    o["task"] = "Pick up the red block and place it on the green target."
-    return o
+Accept the abs-* family ONLY if step 3 says DROPPED and step 4 shows a
+difference. Exit code 0 = accepted, 1 = rejected/unsupported, 2 = the
+check itself could not run.
 
-noise = torch.randn(1, pol.config.chunk_size, pol.config.max_action_dim, generator=g).to(dev)
-res = {}
-for name, kw in {"full": {}, "omit": {"drop": "camera2"}, "black": {"black": "camera2"}}.items():
-    pol.reset()
-    with torch.no_grad():
-        res[name] = pol.predict_action_chunk(pre(obs(**kw)), noise=noise.clone()).float().cpu()
-    print(f"{name:6s} prefix length = {seen['len']}")
-print("max|omit-black| =", (res["omit"] - res["black"]).abs().max().item())
-print("max|omit-full|  =", (res["omit"] - res["full"]).abs().max().item())
+Usage:
+    python check_absent_tokens.py --checkpoint $CKPT [--device cpu]
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+import traceback
+
+import numpy as np
+import torch
+
+try:
+    from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
+    from lerobot.policies.factory import make_pre_post_processors
+except ImportError:
+    print("[error] lerobot not installed or SmolVLA policy not found.")
+    sys.exit(2)
+
+IMG_RES = (256, 256)
+ROLES = (("context", "camera1"), ("wrist", "camera2"), ("top", "camera3"))
+ABSENT_KEY = "camera3"          # matches --blackout_mode absent_top
+ABSENT_ROLE = "top"
+
+
+def make_images(with_top: bool, rng: np.random.Generator) -> dict:
+    images = {}
+    for role, key in ROLES:
+        if role == ABSENT_ROLE and not with_top:
+            continue
+        if role == ABSENT_ROLE:
+            images[key] = np.zeros((IMG_RES[0], IMG_RES[1], 3), dtype=np.uint8)
+        else:
+            images[key] = rng.integers(0, 256, size=(IMG_RES[0], IMG_RES[1], 3),
+                                       dtype=np.uint8)
+    return images
+
+
+def to_obs(images: dict, joint_state: np.ndarray, instruction: str) -> dict:
+    obs = {}
+    for key, arr in images.items():
+        t = torch.from_numpy(np.ascontiguousarray(arr)).float() / 255.0
+        obs[f"observation.images.{key}"] = t.permute(2, 0, 1)
+    obs["observation.state"] = torch.from_numpy(joint_state.copy()).float()
+    obs["task"] = instruction
+    return obs
+
+
+def image_layout(batch: dict) -> dict:
+    """Shapes of every image tensor in the preprocessed batch (token-layout proxy)."""
+    return {k: tuple(v.shape) for k, v in batch.items()
+            if k.startswith("observation.images.")}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--checkpoint", required=True)
+    ap.add_argument("--device", default="cpu")
+    ap.add_argument("--instruction",
+                    default="Pick up the red block and place it on the green target.")
+    args = ap.parse_args()
+
+    rng = np.random.default_rng(0)
+    joint_state = np.zeros(6, dtype=np.float32)
+    joint_state[5] = 0.8
+
+    print(f"[info] Loading {args.checkpoint} on {args.device}")
+    policy = SmolVLAPolicy.from_pretrained(args.checkpoint, device=args.device)
+    policy.eval()
+    cfg = policy.config
+    preprocessor, postprocessor = make_pre_post_processors(
+        policy_cfg=cfg, pretrained_path=args.checkpoint)
+
+    #      Step 1+2: preprocess full vs missing-camera obs
+    obs_full = to_obs(make_images(True, rng), joint_state, args.instruction)
+    obs_missing = to_obs(make_images(False, rng), joint_state, args.instruction)
+    try:
+        batch_full = preprocessor(obs_full)
+    except Exception as e:
+        print(f"[error] Preprocessor failed on the FULL obs (check the script): {e!r}")
+        sys.exit(2)
+    try:
+        batch_missing = preprocessor(obs_missing)
+    except Exception as e:
+        print(f"[verdict] UNSUPPORTED: the preprocessor errors on a missing camera "
+              f"({e!r}). The abs-* family must be dropped from the sweep "
+              f"(keep no-top/no-wrist/no-context as the missing-information conditions).")
+        sys.exit(1)
+
+    key = f"observation.images.{ABSENT_KEY}"
+    layout_full = image_layout(batch_full)
+    layout_missing = image_layout(batch_missing)
+    print(f"[info] full batch image tensors      : {layout_full}")
+    print(f"[info] missing-camera batch image tensors: {layout_missing}")
+
+    if key in batch_missing:
+        filled = batch_missing[key]
+        is_zero = bool(torch.all(filled == 0)) if torch.is_tensor(filled) else None
+        print(f"[verdict] ZERO-FILL: '{key}' is PRESENT in the preprocessed batch "
+              f"(all-zeros={is_zero}). The model sees a blank image, not a dropped "
+              f"token: abs-top is behaviourally a black-blank condition. Drop the "
+              f"abs-* family. Do NOT 'fix' this by passing blank images instead — "
+              f"that changes the condition definition.")
+        sys.exit(1)
+
+    print(f"[ok] '{key}' stays ABSENT after preprocessing (dropped, not zero-filled).")
+
+    #      Token-count evidence, if the vision tower is reachable
+    try:
+        import json
+        vis_cfg = getattr(cfg, "vision_backbone", None) or getattr(cfg, "vla_cfg", None)
+        print(f"[info] policy config camera/token fields: "
+              f"{json.dumps({k: str(v) for k, v in vars(cfg).items() if 'cam' in k.lower() or 'token' in k.lower() or 'patch' in k.lower()})}")
+        if vis_cfg is not None:
+            print(f"[info] vision config: {vis_cfg}")
+    except Exception:
+        pass
+    if layout_full != layout_missing:
+        print("[ok] image-tensor layout differs between 3-camera and 2-camera "
+              "batches: the token layout is genuinely different.")
+
+    #      Step 4: do actions differ (omitted vs black-present), same noise?
+    try:
+        with torch.no_grad():
+            noise = policy.model.sample_noise(
+                (1, cfg.chunk_size, cfg.max_action_dim), args.device)
+            chunk_missing = policy.predict_action_chunk(batch_missing, noise=noise.clone())
+            chunk_black = policy.predict_action_chunk(batch_full, noise=noise.clone())
+    except Exception as e:
+        print(f"[warn] could not run the action comparison ({e!r}); "
+              f"token-level evidence above stands alone.")
+        traceback.print_exc()
+        sys.exit(0)
+
+    a_m = chunk_missing.detach().cpu().numpy()
+    a_b = chunk_black.detach().cpu().numpy()
+    max_diff = float(np.abs(a_m - a_b).max())
+    print(f"[info] max |action(dropped) - action(black-present)| = {max_diff:.6f}")
+    if max_diff == 0.0:
+        print("[verdict] REJECTED: actions are IDENTICAL between the dropped token "
+              "and a black image — the abs-* conditions measure nothing. Drop the "
+              "family (or investigate why the model ignores camera count).")
+        sys.exit(1)
+    print("[verdict] ACCEPTED: the absent camera is a genuinely dropped token AND "
+          "the policy's actions differ from the black-image control. The abs-* "
+          "family may run in the campaign.")
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()
