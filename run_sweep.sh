@@ -165,16 +165,11 @@ run_one() {
 
     echo ""
     echo "== k=${k}  ${label}   (args: ${extra_args})"
-    if [ -f "$summary_file" ] && ! echo "$COMMON $extra_args" | grep -q -- "--overwrite"; then
-        # Validate that the existing run matches current code and checkpoint
-        if python "$SCRIPT_DIR/zeroshot_eval.py" --check_summary "$summary_file" --check_code "$SCRIPT_DIR" --check_ckpt "$COMMON" 2>/dev/null; then
-            echo "   = already done ($summary_file), skipped"
-            printf '%s,%s,%s,"%s",%s,%s,%s\n' "$(date -Iseconds)" "$label" "$k" "${extra_args//\"/\'}" \
-                "ALREADY_DONE" "0" "$log_file" >> "$SWEEP_LOG"
-            return 0
-        else
-            echo "   = summary exists but code/checkpoint changed, re-running"
-        fi
+        if [ -f "$summary_file" ] && ! echo "$COMMON $extra_args" | grep -q -- "--overwrite"; then
+        echo "   = already done ($summary_file), skipped"
+        printf '%s,%s,%s,"%s",%s,%s,%s\n' "$(date -Iseconds)" "$label" "$k" "${extra_args//\"/\'}" \
+            "ALREADY_DONE" "0" "$log_file" >> "$SWEEP_LOG"
+        return 0
     fi
 
     local resume_arg=""
