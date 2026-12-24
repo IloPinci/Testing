@@ -214,7 +214,13 @@ for entry in "${CONDITIONS[@]}"; do
     label="${entry%%|*}"
     extra_args="${entry#*|}"
     for k in $HORIZONS; do
-        if [[ "$SMOKE_FIRST" == *" ${label} "* ]]; then
+        # Check if full run is already complete before running smoke test
+        if [ -n "$CKPT_ID" ]; then
+            summary_file="${RUN_DIR}/eval/${CKPT_ID}/k${k}/${label}/run_summary.json"
+        else
+            summary_file="${RUN_DIR}/eval/k${k}/${label}/run_summary.json"
+        fi
+        if [[ "$SMOKE_FIRST" == *" ${label} "* ]] && [ ! -f "$summary_file" ]; then
             smoke_test "$label" "$k" "$extra_args" && run_one "$label" "$k" "$extra_args"
         else
             run_one "$label" "$k" "$extra_args"
