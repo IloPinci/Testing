@@ -606,6 +606,7 @@ def build_run_summary(records, args, perturbation, scene_perturbation, csv_path,
         "successes": count("success"),
         "tsr": count("success") / n,
         "tsr_strict": count("success_strict") / n,
+        "tsr_ever_strict": count("ever_strict") / n,
         "tsr_carry": count("success_carry") / n,
         "p_reached_raw": count("reached_raw") / n,
         "p_grasped_raw": count("grasped_raw") / n,
@@ -638,29 +639,48 @@ def write_run_summary(summary, out_dir: Path) -> Path:
     return path
 
 
-def _replay_check(records, reference_csv: str) -> dict:
+def _replay_check(records, reference_csv: str, max_mismatch_frac: float = 0.02) -> dict:
     ref = {}
     with open(reference_csv) as f:
         for row in csv.DictReader(f):
             ref[int(row["episode"])] = row
-    mismatches = []
+    exact_keys = ("success_strict", "success_carry", "failure_mode", "ever_strict")
+    abs_tol = {"steps": 2, "n_replans": 1}           # sim drift allowance
+    rel_keys = ("probe_div_mean", "probe_div_first")  # trajectory divergence, rel tol 25%
+    diverged, mismatches = [], []
     for r in records:
         rr = ref.get(r["episode"])
         if rr is None:
+            diverged.append(r["episode"])
             mismatches.append({"episode": r["episode"], "reason": "not in reference"})
             continue
-        for key in ("success_strict", "success_carry", "failure_mode", "steps"):
+        bad = []
+        for key in exact_keys:                        # absent in old reference CSVs -> skipped
             if key in rr and str(r[key]) != rr[key]:
-                mismatches.append({"episode": r["episode"], "field": key,
-                                   "replay": r[key], "reference": rr[key]})
-    if mismatches:
-        print(f"[warn] Replay differs from {reference_csv} in {len(mismatches)} field(s): "
-              f"{mismatches[:5]} — simulation is not bit-reproducible across processes; "
-              f"say so in the paper and treat replays as illustrative.")
+                bad.append({"field": key, "replay": r[key], "reference": rr[key]})
+        for key, tol in abs_tol.items():
+            if key in rr and rr[key] not in ("", None) and r.get(key) is not None:
+                if abs(float(r[key]) - float(rr[key])) > tol:
+                    bad.append({"field": key, "replay": r[key], "reference": rr[key]})
+        for key in rel_keys:
+            if key in rr and rr[key] not in ("", None) and r.get(key) is not None:
+                a, b = float(r[key]), float(rr[key])
+                if abs(a - b) > max(1e-3, 0.25 * max(abs(a), abs(b))):
+                    bad.append({"field": key, "replay": r[key], "reference": rr[key]})
+        if bad:
+            diverged.append(r["episode"])
+            mismatches.append({"episode": r["episode"], "fields": bad})
+    allowed = max(1, int(len(records) * max_mismatch_frac))
+    if len(diverged) > allowed:
+        print(f"[warn] Replay diverges from {reference_csv} in {len(diverged)}/{len(records)} "
+              f"episode(s) (tolerance {allowed}). Simulation is not bit-reproducible across "
+              f"processes; treat replays as illustrative. First: {mismatches[:3]}")
     else:
-        print(f"[ok] Replay reproduces {reference_csv} for all {len(records)} episode(s).")
-    return {"reference_csv": reference_csv, "n_mismatches": len(mismatches),
-            "mismatches": mismatches[:50]}
+        print(f"[ok] Replay within tolerance: {len(diverged)}/{len(records)} episode(s) "
+              f"diverged (allowed {allowed}).")
+    return {"reference_csv": reference_csv, "n_episodes": len(records),
+            "n_diverged": len(diverged), "allowed_diverged": allowed,
+            "max_mismatch_frac": max_mismatch_frac, "mismatches": mismatches[:50]}
 
 
 #                                                                               

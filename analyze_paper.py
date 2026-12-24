@@ -362,7 +362,7 @@ def ol_cl_table(runs: dict, k_ol: int, k_cl: int) -> list[dict]:
 
 
 CAMERA_SUBSETS = {"nominal": "cwt", "no-top": "cw", "no-wrist": "ct",
-                  "no-ctx": "wt", "no-context": "wt",
+                  "no-ctx": "wt",
                   "ctx-only": "c", "wrist-only": "w", "top-only": "t", "all-black": ""}
 
 

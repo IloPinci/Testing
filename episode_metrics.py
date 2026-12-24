@@ -191,8 +191,9 @@ class EpisodeMonitor:
     def summary(self, terminated_reason: str) -> dict:
         lat, c = self.lat, self.cfg
         success_strict = bool(self.strict_now)       # state at termination
+        ever_strict = bool(lat["strict"])            # latched: strict at any step
         success_carry = bool(lat["carry"])           # ever met (== the old TSR)
-
+        
         if success_strict:
             mode = "success"
         elif lat["carry"]:
@@ -215,8 +216,9 @@ class EpisodeMonitor:
         final_xy = (float(np.linalg.norm(self.last_cube[:2] - self.last_target[:2]))
                     if self.last_cube is not None else float("nan"))
         return {
-            # primary / new
+            # primary 
             "success_strict": success_strict,
+            "ever_strict": ever_strict,
             "success_carry": success_carry,
             "reached_raw": bool(lat["reached"]),
             "grasped_raw": bool(lat["grasped"]),

@@ -140,7 +140,7 @@ def section_sweep(ze):
           ", ".join(other_family))
     check("B7 no per-run flags inside condition args", not forbidden_hit, ", ".join(forbidden_hit))
     core_slugs = {l for l, _ in sets.get("CORE", [])}
-    required_factorial = {s for s in analyze_paper.CAMERA_SUBSETS if s != "no-context"}
+    required_factorial = set(analyze_paper.CAMERA_SUBSETS)
     missing = sorted(required_factorial - core_slugs)
     check("B8 CORE contains the full 2^3 camera factorial (Shapley)", not missing,
           f"missing {missing}")
