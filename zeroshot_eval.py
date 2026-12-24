@@ -287,6 +287,9 @@ def reset_episode(scene, so101, cube, target_zone, table_height, cube_xy, target
                   scene_perturbation: ScenePerturbation = NOMINAL_SCENE,
                   sphere_entities: list | None = None):
     """Reset robot, cube, target zone and spheres, then settle for 20 steps."""
+    # Full scene reset to clear solver state (velocities, contacts, warm-start)
+    scene.reset()
+
     home = np.zeros(so101.n_dofs)
     so101.set_dofs_position(home)
     so101.set_dofs_velocity(np.zeros(so101.n_dofs))
