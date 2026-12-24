@@ -53,7 +53,8 @@ from episode_metrics import FAILURE_MODES  # noqa: E402
 
 # Settings that must be identical for two runs to be compared.
 MUST_MATCH = ("protocol_version", "outcome_code_hash", "success_metric", "max_steps",
-              "metric_config", "backend", "env_seed", "total_episodes", "versions")
+              "metric_config", "backend", "env_seed", "total_episodes", "versions",
+              "gpu", "lerobot_source")
 FAMILY_ORDER = ["nominal", "camera availability", "token dropped", "slot routing", "camera pose",
                 "object position", "distractors", "appearance", "other"]
 FAMILY_COLORS = {"nominal": "#444444", "camera availability": "#1f77b4", "token dropped": "#17becf", 

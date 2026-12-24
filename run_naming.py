@@ -33,6 +33,7 @@ slug instead of crashing, even if it's not as pretty as a hand-tuned one.
 """
 from __future__ import annotations
 
+import os
 import re
 from datetime import date
 from pathlib import Path
@@ -193,7 +194,7 @@ def condition_slug(camera_perturbation, scene_perturbation) -> str:
     return combined or "nominal"
 
 
-def run_root(tag: str, base: str = "runs") -> Path:
+def run_root(tag: str, base: str | None = None) -> Path:
     """
     One root directory per experiment campaign, e.g. runs/icra-final/.
 
@@ -214,6 +215,8 @@ def run_root(tag: str, base: str = "runs") -> Path:
     outputs/, or results/ trees from before this naming convention
     existed.
     """
+    if base is None:
+        base = os.environ.get("ICRA_RUNS_DIR", "runs")
     safe_tag = _slugify(tag, max_len=60)
     root = Path(base) / safe_tag
     # One-time, purely informational marker — never used for addressing,

@@ -528,7 +528,7 @@ class CameraPerturbation:
             parts.append(f"blackout={self.blackout_mode}")
         if self.position_target is not None:
             dx, dy, dz = self.position_offset
-            parts.append(f"pos_{self.position_target}=({dx:.2f},{dy:.2f},{dz:.2f})")
+            parts.append(f"pos_{self.position_target}=({dx:.4f},{dy:.4f},{dz:.4f})")
         if self.tilt_target is not None:
             parts.append(f"tilt_{self.tilt_target}={self.tilt_deg:.1f}deg")
         if self.blank_fill != "black" and any(

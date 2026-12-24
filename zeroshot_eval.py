@@ -933,7 +933,7 @@ def main(argv=None):
                          args.n_action_steps, backend=args.backend)
 
     provenance = collect_provenance(args)
-    title = f"k={args.n_action_steps} | {slug}"
+    title = f"k={args.n_action_steps} | {slug} | witness view: nominal camera pose"
     run_info = {"condition": slug, "n_action_steps": args.n_action_steps,
                 "camera_perturbation": perturbation.label,
                 "scene_perturbation": scene_perturbation.label,
@@ -949,6 +949,7 @@ def main(argv=None):
         "n_action_steps": args.n_action_steps,
         "max_steps": args.max_steps,
         "backend": args.backend,
+        "probe_nominal": args.probe_nominal,
         "success_metric": args.success_metric,
         "metric_config": metric_cfg.to_dict(),
         "camera_perturbation": perturbation.label,

@@ -541,6 +541,12 @@ def collect_demonstrations(
         print(f"[info] Distractor spheres : "
               f"{[s.label for s in scene_perturbation.spheres]}")
 
+        # One dataset-generation seed, split into two independent streams.
+    # Spawn rejection-sampling and the oracle's waypoint noise must not share
+    # a random stream: the same seed would correlate cube positions with noise.
+    seed_seq = np.random.SeedSequence(seed)
+    spawn_seq, oracle_seq = seed_seq.spawn(2)
+
     cfg    = OracleConfig()
     oracle = SO101Oracle(
         so101, scene, cameras,
@@ -548,8 +554,9 @@ def collect_demonstrations(
         perturbation=perturbation,
         cfg=cfg,
         language_instruction=scene_perturbation.language_instruction,
-        seed=seed,
+        seed=oracle_seq,
     )
+
     features = make_features(img_h, img_w)
     out_dir  = Path(output_dir).resolve()
     fail_dir = out_dir.parent / "failures_lerobot"
@@ -573,10 +580,7 @@ def collect_demonstrations(
         )
 
     home_pose  = np.zeros(so101.n_dofs)
-    # Same seed drives spawn rejection-sampling as drives the oracle's own
-    # waypoint noise above — one dataset-generation seed controls the whole
-    # run, deliberately, so the run is fully reproducible from one number.
-    rng        = np.random.default_rng(seed)
+    rng        = np.random.default_rng(spawn_seq)
     results: list[bool] = []
     successes  = 0
     saved_ep   = 0    # count of episodes saved to the success dataset
