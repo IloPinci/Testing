@@ -395,34 +395,6 @@ def main():
               f"seeded. Verify with `lerobot-train --help` before reporting "
               f"this as a controlled-seed run.")
 
-    #    Write pending run metadata                                             
-    out_dir.mkdir(parents=True, exist_ok=True)
-    run_meta = {
-        "started_at":               started_at_iso,
-        "dataset_dir":               str(dataset_dir),
-        "repo_id":                   args.repo_id,
-        "out_dir":                   str(out_dir.resolve()),
-        "steps":                     args.steps,
-        "batch_size":                args.batch_size,
-        "save_freq":                 args.save_freq,
-        "train_seed":                args.seed,
-        "train_seed_flag_rejected":  seed_flag_rejected,
-        "dataset_generation_seed":   (generation_manifest or {}).get("seed"),
-        "dataset_generation_manifest_found": generation_manifest is not None,
-        "base_checkpoint":           "lerobot/smolvla_base",
-        "n_episodes":                info.get("total_episodes"),
-        "fps":                       info.get("fps"),
-        "dataset_version":           info.get("codebase_version"),
-        "wandb":                     args.wandb,
-        "command":                   " ".join(cmd),
-        "status":                    "running",
-        "finished_at":               None,
-        "return_code":               None,
-        "last_checkpoint":           None,
-        **provenance,
-    }
-
-
     #    Save log            
     log_path = out_dir / "train_log.txt"
     with open(log_path, "w") as f:

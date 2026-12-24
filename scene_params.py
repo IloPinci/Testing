@@ -496,7 +496,6 @@ class CameraPerturbation:
     tilt_target:      Optional[str]               = None
     # Rotation angle (deg); axis differs by camera:
     #   context -> world-Z yaw, top -> optical-axis roll, wrist -> gripper-link Z rotation.
-    tilt_deg: float = 0.0
     tilt_deg:         float                       = 0.0
     blank_fill:       str                         = "black"   # see BLANK_FILLS
     camera_slots:     str                         = "none"    # see CAMERA_SLOT_SWAPS

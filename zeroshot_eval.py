@@ -332,7 +332,7 @@ def observe(training_cams: dict, perturbation: CameraPerturbation, blank_rng):
             images[key] = perturbation.blank_for((IMG_RES[0], IMG_RES[1], 3), blank_rng)
             status[role] = "blank"
         else:
-                        images[key], status[role] = _render(training_cams[role], role == "wrist"), "ok"
+            images[key], status[role] = _render(training_cams[role], role == "wrist"), "ok"
     if perturbation.camera_slots != "none":
         # Keys/roles below are INPUT SLOTS: slot `key` receives the (already
         # perturbed) image of physical camera slot_source(key).
@@ -399,7 +399,7 @@ class TrajLog:
 
 def run_rollout(agent: SmolVLAAgent, scene, so101, cube, target_zone, training_cams: dict,
                 table_height: float, perturbation: CameraPerturbation, *,
-                ep: int, max_steps: int, metric_cfg: MetricConfig, blank_rng,
+                ep: int, max_steps: int, metric_cfg: MetricConfig,
                 traj: TrajLog | None = None, recorder: VideoRecorder | None = None,
                 witness_cams: dict | None = None, witness_every: int = 4,
                 probe_cams: dict | None = None, title: str = "") -> dict:
@@ -693,7 +693,10 @@ def parse_args(argv=None):
                    help="Env seed: spawn sampling (if no matched set) and per-episode "
                         "flow-matching noise seed = seed*100000 + episode.")
     p.add_argument("--dataset_dir", default="demos/lerobot/",
-                   help="Unused (kept for CLI compatibility); stats come from the checkpoint.")
+                   help="Dataset dir for the seed-collision guard: its generation_manifest.json "
+                        "seed is compared with the matched eval set seed. The default does not "
+                        "exist under run_sweep.sh, so pass the real dir in $COMMON; otherwise "
+                        "the guard only checks the checkpoint's finetune_run.json.")
     p.add_argument("--matched_eval_set", default=None)
     p.add_argument("--n_action_steps", type=int, required=True,
                    help="Actions executed per inference. REQUIRED (no silent default): "
@@ -718,7 +721,9 @@ def parse_args(argv=None):
                    help="Also compute actions from unperturbed cameras at each re-plan "
                         "(same state + noise) and log the divergence. ~2x inference cost.")
     p.add_argument("--deterministic", action="store_true",
-                   help="torch deterministic algorithms (slower). Use for the reproducibility check.")
+                   help="torch deterministic algorithms (slower, best-effort: warn_only=True at "
+                        "line ~754 tolerates non-deterministic CUDA ops). Use for the "
+                        "reproducibility check.")
     # camera perturbation
     p.add_argument("--blackout_mode", default="none", choices=sorted(BLACKOUT_MODES))
     p.add_argument("--blank_fill", default="black", choices=list(BLANK_FILLS))
@@ -749,6 +754,8 @@ def main(argv=None):
         args.video_episodes = "none"
     if args.reference_csv and not args.episodes:
         sys.exit("[error] --reference_csv only makes sense with --episodes.")
+    if args.probe_nominal and args.backend != "chunk":
+        sys.exit("[error] --probe_nominal requires --backend chunk.")
     if args.deterministic:
         os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
         torch.use_deterministic_algorithms(True, warn_only=True)
@@ -772,6 +779,9 @@ def main(argv=None):
     metric_cfg = MetricConfig(reach_radius=args.reach_radius, policy_dt=POLICY_DT)
 
     selected = parse_index_spec(args.episodes or "all", args.n)
+    if not selected:
+        sys.exit("[error] Episode selection is empty; nothing to run. "
+                 "Omit --episodes for all episodes, or pass at least one index.")
     video_eps = set(parse_index_spec(args.video_episodes, args.n)) & set(selected)
     replay = args.episodes is not None
 
@@ -885,8 +895,6 @@ def main(argv=None):
     device = "cuda" if torch.cuda.is_available() else "cpu"
     agent = SmolVLAAgent(args.checkpoint, device, scene_perturbation.language_instruction,
                          args.n_action_steps, backend=args.backend)
-    if args.probe_nominal and args.backend != "chunk":
-        sys.exit("[error] --probe_nominal requires --backend chunk.")
 
     provenance = collect_provenance(args)
     title = f"k={args.n_action_steps} | {slug}"
@@ -990,7 +998,6 @@ def main(argv=None):
         torch.manual_seed(ep_seed)
         if torch.cuda.is_available():
             torch.cuda.manual_seed_all(ep_seed)
-        blank_rng = np.random.default_rng(ep_seed)
 
         cube_xy, target_xy = spawns[ep]
         reset_episode(scene, so101, cube, target_zone, table_height, cube_xy, target_xy,
@@ -1002,7 +1009,7 @@ def main(argv=None):
         try:
             r = run_rollout(agent, scene, so101, cube, target_zone, training_cams, table_height,
                             perturbation, ep=ep, max_steps=args.max_steps, metric_cfg=metric_cfg,
-                            blank_rng=blank_rng, traj=traj, recorder=recorder,
+                            traj=traj, recorder=recorder,
                             witness_cams=witness_cams, witness_every=args.witness_every,
                             probe_cams=probe_cams, title=title)
         except BaseException:
