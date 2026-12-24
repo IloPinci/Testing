@@ -164,10 +164,10 @@ def main():
             chunk_missing = policy.predict_action_chunk(batch_missing, noise=noise.clone())
             chunk_black = policy.predict_action_chunk(batch_full, noise=noise.clone())
     except Exception as e:
-        print(f"[warn] could not run the action comparison ({e!r}); "
-              f"token-level evidence above stands alone.")
+        print(f"[error] could not run the action comparison ({e!r}); "
+              f"the check itself could not complete.")
         traceback.print_exc()
-        sys.exit(0)
+        sys.exit(2)
 
     a_m = chunk_missing.detach().cpu().numpy()
     a_b = chunk_black.detach().cpu().numpy()

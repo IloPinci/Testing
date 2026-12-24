@@ -60,7 +60,11 @@ VIDEO_ARGS="${VIDEO_ARGS:---video_episodes 0-4}"
 EVAL="${EVAL_SCRIPT:-$SCRIPT_DIR/zeroshot_eval.py}"
 
 RUNS_BASE="${ICRA_RUNS_DIR:-runs}"
-RUN_DIR="${WORKSPACE_DIR}/${RUNS_BASE}/${RUN_ROOT_TAG}"
+if [[ "$RUNS_BASE" = /* ]]; then
+    RUN_DIR="${RUNS_BASE}/${RUN_ROOT_TAG}"
+else
+    RUN_DIR="${WORKSPACE_DIR}/${RUNS_BASE}/${RUN_ROOT_TAG}"
+fi
 LOG_DIR="${RUN_DIR}/sweep_logs"
 SWEEP_LOG="${RUN_DIR}/sweep_log.csv"
 SMOKE_DIR="/tmp/sweep_smoke_${RUN_ROOT_TAG}"
