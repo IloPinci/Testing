@@ -31,6 +31,10 @@ fi
 if ! echo "$COMMON" | grep -q -- "--matched_eval_set"; then
     echo "[warn] \$COMMON has no --matched_eval_set: runs will NOT be paired across conditions."
 fi
+if ! git -C "$SCRIPT_DIR" rev-parse HEAD >/dev/null 2>&1; then
+    echo "[fatal] $SCRIPT_DIR is not a git repository (git rev-parse HEAD failed). Provenance requires a commit record."
+    exit 1
+fi
 if [ "${ALLOW_DIRTY:-0}" != "1" ] && [ -n "$(git -C "$SCRIPT_DIR" status --porcelain)" ]; then
     echo "[fatal] Uncommitted changes in $SCRIPT_DIR (git_dirty=True). Commit first or set ALLOW_DIRTY=1."
     exit 1
@@ -40,6 +44,14 @@ RUN_ROOT_TAG=$(printf '%s\n' "$COMMON" | awk '{for(i=1;i<=NF;i++) if($i=="--run_
 CKPT_ID=$(printf '%s\n' "$COMMON" | awk '{for(i=1;i<=NF;i++) if($i=="--checkpoint_id"){print $(i+1); exit}}')
 if [ -z "$RUN_ROOT_TAG" ]; then
     echo "[fatal] \$COMMON must contain --run_root <tag>."; exit 1
+fi
+if ! [[ "$RUN_ROOT_TAG" =~ ^[a-z0-9-]+$ ]]; then
+    echo "[fatal] --run_root '$RUN_ROOT_TAG' must use lowercase letters, digits and hyphens only (Python slugifies tags)."
+    exit 1
+fi
+if [ -n "$CKPT_ID" ] && ! [[ "$CKPT_ID" =~ ^[a-z0-9-]+$ ]]; then
+    echo "[fatal] --checkpoint_id '$CKPT_ID' must use lowercase letters, digits and hyphens only (Python slugifies ids)."
+    exit 1
 fi
 
 HORIZONS="${HORIZONS:-50 10}"
