@@ -536,14 +536,24 @@ def _pkg_version(name: str):
 def collect_provenance(args) -> dict:
     files = {f: _sha256_file(_script_dir / f)[:16]
              for f in OUTCOME_SOURCE_FILES if (_script_dir / f).exists()}
+    if getattr(args, "xml", None):
+        xml_path = Path(args.xml)
+        if xml_path.exists():
+            files[f"xml:{xml_path.name}"] = _sha256_file(xml_path)[:16]
+            for stl in sorted(xml_path.parent.rglob("*.stl")):
+                files[f"stl:{stl.name}"] = _sha256_file(stl)[:16]
     code_hash = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:16]
 
-    def _git(*cmd):
+    def _git(*cmd, cwd=_script_dir):
         try:
-            return subprocess.run(["git", *cmd], cwd=_script_dir, capture_output=True,
+            return subprocess.run(["git", *cmd], cwd=cwd, capture_output=True,
                                   text=True, timeout=10).stdout.strip()
         except Exception:
             return None
+
+    import importlib.util
+    spec = importlib.util.find_spec("lerobot")
+    lerobot_dir = Path(spec.origin).resolve().parent if spec and spec.origin else None
 
     ckpt = {"path": args.checkpoint}
     p = Path(args.checkpoint)
@@ -560,6 +570,11 @@ def collect_provenance(args) -> dict:
         "outcome_source_sha256": files,
         "git_commit": _git("rev-parse", "HEAD"),
         "git_dirty": bool(_git("status", "--porcelain")),
+        "lerobot_source": {
+            "path": str(lerobot_dir) if lerobot_dir else None,
+            "git_commit": _git("rev-parse", "HEAD", cwd=lerobot_dir) if lerobot_dir else None,
+            "git_dirty": bool(_git("status", "--porcelain", cwd=lerobot_dir)) if lerobot_dir else None,
+        },
         "checkpoint_fingerprint": ckpt,
         "versions": {"python": platform.python_version(), "torch": torch.__version__,
                      "lerobot": _pkg_version("lerobot"), "genesis": _pkg_version("genesis-world"),
@@ -907,6 +922,7 @@ def main(argv=None):
 
     xml_path = (str((_script_dir / ".." / "so101_arm" / "so101_new_calib.xml").resolve())
                 if args.xml is None else os.path.abspath(args.xml))
+    args.xml = xml_path   # resolved path, so collect_provenance can hash the robot model
     (scene, so101, cube, target_zone, sphere_entities, training_cams, witness_cams,
      probe_cams, table_height) = build_scene(
         xml_path, perturbation, scene_perturbation,
