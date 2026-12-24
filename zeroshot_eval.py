@@ -742,8 +742,8 @@ def parse_args(argv=None):
     p.add_argument("--n_action_steps", type=int, required=True,
                    help="Actions executed per inference. REQUIRED (no silent default): "
                         "50 = open loop for chunk_size 50, 10 = closed loop at 1 Hz re-planning.")
-    p.add_argument("--max_steps", type=int, default=60,
-                   help="Policy steps per episode (10 Hz). Demos are ~48 steps; increase to 70-80 if closed-loop recovery needs more time.")
+    p.add_argument("--max_steps", type=int, default=90,
+                   help="Policy steps per episode (10 Hz). Demos are ~48 steps; 90 allows closed-loop recovery. Pilot with videos to freeze this value.")
     p.add_argument("--backend", default="chunk", choices=["chunk", "select_action"])
     p.add_argument("--success_metric", default="strict", choices=["strict", "carry"],
                    help="Which criterion fills the `success` column (both are always logged).")
