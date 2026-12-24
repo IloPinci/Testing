@@ -321,8 +321,11 @@ def attach_witness_cameras_with_robot(scene, so101, table_height: float) -> dict
     w_context = scene.add_camera(
         res=WITNESS_RES, pos=tuple(ctx_pos), lookat=tuple(ctx_lookat), fov=60, GUI=False,
     )
+    # Same up vector as the nominal training top camera (it looks straight down -Z)
+    top_up = (0.0, 1.0, 0.0)
     w_top = scene.add_camera(
-        res=WITNESS_RES, pos=tuple(top_pos), lookat=tuple(top_lookat), fov=65, GUI=False,
+        res=WITNESS_RES, pos=tuple(top_pos), lookat=tuple(top_lookat),
+        up=top_up, fov=65, GUI=False,
     )
     w_wrist = scene.add_camera(
         res=WITNESS_RES, pos=(0.0, 0.0, 0.0), lookat=(1.0, 0.0, 0.0), fov=50, GUI=False,

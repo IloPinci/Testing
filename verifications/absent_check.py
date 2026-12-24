@@ -50,8 +50,6 @@ except ImportError:
 
 IMG_RES = (256, 256)
 ROLES = (("context", "camera1"), ("wrist", "camera2"), ("top", "camera3"))
-ABSENT_KEY = "camera3"          # matches --blackout_mode absent_top
-ABSENT_ROLE = "top"
 CAMERA_KEYS = {"context": "camera1", "wrist": "camera2", "top": "camera3"}
 
 

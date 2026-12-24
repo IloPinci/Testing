@@ -541,7 +541,7 @@ def collect_demonstrations(
         print(f"[info] Distractor spheres : "
               f"{[s.label for s in scene_perturbation.spheres]}")
 
-        # One dataset-generation seed, split into two independent streams.
+    # One dataset-generation seed, split into two independent streams.
     # Spawn rejection-sampling and the oracle's waypoint noise must not share
     # a random stream: the same seed would correlate cube positions with noise.
     seed_seq = np.random.SeedSequence(seed)
