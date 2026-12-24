@@ -552,8 +552,11 @@ def collect_provenance(args) -> dict:
             return None
 
     import importlib.util
-    spec = importlib.util.find_spec("lerobot")
-    lerobot_dir = Path(spec.origin).resolve().parent if spec and spec.origin else None
+    try:
+        spec = importlib.util.find_spec("lerobot")
+        lerobot_dir = Path(spec.origin).resolve().parent if spec and spec.origin else None
+    except (ImportError, ValueError):
+        lerobot_dir = None   # stubbed/unusually imported lerobot: provenance degrades to None
 
     ckpt = {"path": args.checkpoint}
     p = Path(args.checkpoint)
