@@ -216,7 +216,7 @@ class EpisodeMonitor:
         final_xy = (float(np.linalg.norm(self.last_cube[:2] - self.last_target[:2]))
                     if self.last_cube is not None else float("nan"))
         return {
-            # primary 
+            # primary / new
             "success_strict": success_strict,
             "ever_strict": ever_strict,
             "success_carry": success_carry,

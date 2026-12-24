@@ -52,14 +52,14 @@ IMG_RES = (256, 256)
 ROLES = (("context", "camera1"), ("wrist", "camera2"), ("top", "camera3"))
 ABSENT_KEY = "camera3"          # matches --blackout_mode absent_top
 ABSENT_ROLE = "top"
+CAMERA_KEYS = {"context": "camera1", "wrist": "camera2", "top": "camera3"}
 
 
-def make_images(with_top: bool, rng: np.random.Generator) -> dict:
+def make_images(absent_key: str, rng: np.random.Generator) -> dict:
+    """Full observation: every camera present, the dropped one as a black image."""
     images = {}
     for role, key in ROLES:
-        if role == ABSENT_ROLE and not with_top:
-            continue
-        if role == ABSENT_ROLE:
+        if key == absent_key:
             images[key] = np.zeros((IMG_RES[0], IMG_RES[1], 3), dtype=np.uint8)
         else:
             images[key] = rng.integers(0, 256, size=(IMG_RES[0], IMG_RES[1], 3),
@@ -90,6 +90,8 @@ def main():
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--instruction",
                     default="Pick up the red block and place it on the green target.")
+    ap.add_argument("--absent", default="top", choices=sorted(CAMERA_KEYS),
+                    help="Camera to drop. Run once per camera: top, context, wrist.")
     args = ap.parse_args()
 
     rng = np.random.default_rng(0)
@@ -104,8 +106,13 @@ def main():
         policy_cfg=cfg, pretrained_path=args.checkpoint)
 
     #      Step 1+2: preprocess full vs missing-camera obs
-    obs_full = to_obs(make_images(True, rng), joint_state, args.instruction)
-    obs_missing = to_obs(make_images(False, rng), joint_state, args.instruction)
+    # One image set for both: the missing-camera obs is the full obs minus the
+    # absent key, so context/wrist images, joint state and noise are identical.
+    absent_key = CAMERA_KEYS[args.absent]
+    full = make_images(absent_key, rng)
+    missing = {k: v for k, v in full.items() if k != absent_key}
+    obs_full = to_obs(full, joint_state, args.instruction)
+    obs_missing = to_obs(missing, joint_state, args.instruction)
     try:
         batch_full = preprocessor(obs_full)
     except Exception as e:
@@ -119,7 +126,7 @@ def main():
               f"(keep no-top/no-wrist/no-context as the missing-information conditions).")
         sys.exit(1)
 
-    key = f"observation.images.{ABSENT_KEY}"
+    key = f"observation.images.{absent_key}"
     layout_full = image_layout(batch_full)
     layout_missing = image_layout(batch_missing)
     print(f"[info] full batch image tensors      : {layout_full}")
