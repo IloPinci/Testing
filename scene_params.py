@@ -138,10 +138,11 @@ SPHERE_PRESETS: dict[str, List[SphereConfig]] = {
     ],
 
     # Two spheres flanking the typical cube→target corridor
+    # Moved right sphere further from target spawn zone (x 0.10-0.20, y -0.20 to -0.10)
     "two_flanking": [
         SphereConfig(xy=(0.20,  0.09), radius=0.025, color=(0.9, 0.45, 0.0),
                      label="flank_left"),
-        SphereConfig(xy=(0.20, -0.09), radius=0.025, color=(0.6, 0.0,  0.8),
+        SphereConfig(xy=(0.22, -0.09), radius=0.025, color=(0.6, 0.0,  0.8),
                      label="flank_right"),
     ],
 
