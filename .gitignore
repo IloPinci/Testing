@@ -1,0 +1,20 @@
+# Runtime artifacts
+runs/
+__pycache__/
+*.pyc
+*.pyo
+
+# Partial run files
+*.part.mp4
+*.partial.csv
+*.partial.jsonl
+partial_meta.json
+.traj_parts/
+videos/
+
+# Genesis cache
+genesis/
+
+# OS files
+.DS_Store
+Thumbs.db
