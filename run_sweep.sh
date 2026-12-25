@@ -54,6 +54,35 @@ if [ -n "$CKPT_ID" ] && ! [[ "$CKPT_ID" =~ ^[a-z0-9-]+$ ]]; then
     exit 1
 fi
 
+#          Absent-camera verification (pre-flight)
+# The abs-* conditions assume lerobot drops missing camera tokens. Verify this
+# before running the sweep. Set SKIP_ABSENT_CHECK=1 to skip.
+CKPT_PATH=$(printf '%s\n' "$COMMON" | awk '{for(i=1;i<=NF;i++) if($i=="--checkpoint"){print $(i+1); exit}}')
+if [ -z "$CKPT_PATH" ]; then
+    echo "[warn] \$COMMON has no --checkpoint: cannot run absent-camera verification."
+elif [ "${SKIP_ABSENT_CHECK:-0}" = "1" ]; then
+    echo "[info] SKIP_ABSENT_CHECK=1: skipping absent-camera verification."
+else
+    echo ""
+    echo "== Absent-camera verification (pre-flight) =="
+    ABSENT_CHECK="$SCRIPT_DIR/verifications/absent_check.py"
+    if [ ! -f "$ABSENT_CHECK" ]; then
+        echo "[warn] $ABSENT_CHECK not found, skipping absent-camera verification."
+    else
+        # Test each abs-* combination used in the sweep
+        for absent_combo in "top" "wrist" "context" "wrist,top"; do
+            echo "   Checking absent: $absent_combo"
+            if ! python "$ABSENT_CHECK" --checkpoint "$CKPT_PATH" --absent "$absent_combo" --device cpu; then
+                echo "[fatal] Absent-camera check FAILED for '$absent_combo'."
+                echo "        The abs-* conditions may be invalid (zero-fill instead of dropped token)."
+                echo "        Set SKIP_ABSENT_CHECK=1 to skip this check and proceed anyway."
+                exit 1
+            fi
+        done
+        echo "   [ok] All absent-camera checks passed."
+    fi
+fi
+
 HORIZONS="${HORIZONS:-50 10}"
 CONDITION_SET="${CONDITION_SET:-core}"
 VIDEO_ARGS="${VIDEO_ARGS:---video_episodes 0-4}"
