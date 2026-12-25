@@ -11,7 +11,7 @@ completes and writes plausible numbers.
 
 What it does, with your real checkpoint:
   1. Build a full observation dict (3 cameras) and run the preprocessor.
-  2. Build the same dict with observation.images.camera3 OMITTED, run the
+  2. Build the same dict with the named camera(s) OMITTED, run the
      preprocessor again.
   3. Verdict:
      (a) preprocessor errors on the missing key -> abs-* is UNSUPPORTED;
@@ -31,6 +31,9 @@ check itself could not run.
 
 Usage:
     python check_absent_tokens.py --checkpoint $CKPT [--device cpu]
+    python check_absent_tokens.py --checkpoint $CKPT --absent top
+    python check_absent_tokens.py --checkpoint $CKPT --absent wrist,top
+    python check_absent_tokens.py --checkpoint $CKPT --absent context,wrist,top
 """
 from __future__ import annotations
 
@@ -53,17 +56,16 @@ ROLES = (("context", "camera1"), ("wrist", "camera2"), ("top", "camera3"))
 CAMERA_KEYS = {"context": "camera1", "wrist": "camera2", "top": "camera3"}
 
 
-def make_images(absent_key: str, rng: np.random.Generator) -> dict:
-    """Full observation: every camera present, the dropped one as a black image."""
+def make_images(absent_keys: set[str], rng: np.random.Generator) -> dict:
+    """Full observation: every camera present, the dropped ones as black images."""
     images = {}
     for role, key in ROLES:
-        if key == absent_key:
+        if key in absent_keys:
             images[key] = np.zeros((IMG_RES[0], IMG_RES[1], 3), dtype=np.uint8)
         else:
             images[key] = rng.integers(0, 256, size=(IMG_RES[0], IMG_RES[1], 3),
                                        dtype=np.uint8)
     return images
-
 
 def to_obs(images: dict, joint_state: np.ndarray, instruction: str) -> dict:
     obs = {}
@@ -88,15 +90,27 @@ def main():
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--instruction",
                     default="Pick up the red block and place it on the green target.")
-    ap.add_argument("--absent", default="top", choices=sorted(CAMERA_KEYS),
-                    help="Camera to drop. Run once per camera: top, context, wrist.")
+    ap.add_argument("--absent", default="top",
+                    help="Comma-separated camera roles to drop: top, wrist, context. "
+                         "Examples: 'top', 'wrist,top', 'context,wrist,top'. "
+                         "Run once per combination used in the sweep.")
     args = ap.parse_args()
+
+    # Parse comma-separated camera roles
+    absent_roles = [r.strip() for r in args.absent.split(",") if r.strip()]
+    valid_roles = set(CAMERA_KEYS.keys())
+    for role in absent_roles:
+        if role not in valid_roles:
+            print(f"[error] Unknown camera role '{role}'. Valid: {sorted(valid_roles)}")
+            sys.exit(2)
+    absent_keys = {CAMERA_KEYS[r] for r in absent_roles}
 
     rng = np.random.default_rng(0)
     joint_state = np.zeros(6, dtype=np.float32)
     joint_state[5] = 0.8
 
     print(f"[info] Loading {args.checkpoint} on {args.device}")
+    print(f"[info] Absent cameras: {absent_roles} -> keys {sorted(absent_keys)}")
     policy = SmolVLAPolicy.from_pretrained(args.checkpoint, device=args.device)
     policy.eval()
     cfg = policy.config
@@ -105,10 +119,9 @@ def main():
 
     #      Step 1+2: preprocess full vs missing-camera obs
     # One image set for both: the missing-camera obs is the full obs minus the
-    # absent key, so context/wrist images, joint state and noise are identical.
-    absent_key = CAMERA_KEYS[args.absent]
-    full = make_images(absent_key, rng)
-    missing = {k: v for k, v in full.items() if k != absent_key}
+    # absent keys, so remaining camera images, joint state and noise are identical.
+    full = make_images(absent_keys, rng)
+    missing = {k: v for k, v in full.items() if k not in absent_keys}
     obs_full = to_obs(full, joint_state, args.instruction)
     obs_missing = to_obs(missing, joint_state, args.instruction)
     try:
@@ -124,24 +137,31 @@ def main():
               f"(keep no-top/no-wrist/no-context as the missing-information conditions).")
         sys.exit(1)
 
-    key = f"observation.images.{absent_key}"
     layout_full = image_layout(batch_full)
     layout_missing = image_layout(batch_missing)
     print(f"[info] full batch image tensors      : {layout_full}")
     print(f"[info] missing-camera batch image tensors: {layout_missing}")
 
-    if key in batch_missing:
-        filled = batch_missing[key]
-        is_zero = bool(torch.all(filled == 0)) if torch.is_tensor(filled) else None
-        print(f"[verdict] ZERO-FILL: '{key}' is PRESENT in the preprocessed batch "
-              f"(all-zeros={is_zero}). The model sees a blank image, not a dropped "
-              f"token: abs-top is behaviourally a black-blank condition. Drop the "
+    # Check that ALL absent keys are still absent (not zero-filled)
+    zero_filled = []
+    for key in absent_keys:
+        full_key = f"observation.images.{key}"
+        if full_key in batch_missing:
+            filled = batch_missing[full_key]
+            is_zero = bool(torch.all(filled == 0)) if torch.is_tensor(filled) else None
+            zero_filled.append((full_key, is_zero))
+
+    if zero_filled:
+        details = ", ".join(f"'{k}' (all-zeros={z})" for k, z in zero_filled)
+        print(f"[verdict] ZERO-FILL: {details} PRESENT in the preprocessed batch. "
+              f"The model sees a blank image, not a dropped token. Drop the "
               f"abs-* family. Do NOT 'fix' this by passing blank images instead — "
               f"that changes the condition definition.")
         sys.exit(1)
 
-    print(f"[ok] '{key}' stays ABSENT after preprocessing (dropped, not zero-filled).")
-
+    absent_names = ", ".join(f"observation.images.{k}" for k in sorted(absent_keys))
+    print(f"[ok] {absent_names} stay ABSENT after preprocessing (dropped, not zero-filled).")
+    
     #      Token-count evidence, if the vision tower is reachable
     try:
         import json
@@ -153,8 +173,8 @@ def main():
     except Exception:
         pass
     if layout_full != layout_missing:
-        print("[ok] image-tensor layout differs between 3-camera and 2-camera "
-              "batches: the token layout is genuinely different.")
+        print(f"[ok] image-tensor layout differs between {len(ROLES)}-camera and "
+              f"{len(ROLES) - len(absent_keys)}-camera batches: the token layout is genuinely different.")
 
     #      Step 4: do actions differ (omitted vs black-present), same noise?
     try:
@@ -178,7 +198,7 @@ def main():
               "and a black image — the abs-* conditions measure nothing. Drop the "
               "family (or investigate why the model ignores camera count).")
         sys.exit(1)
-    print("[verdict] ACCEPTED: the absent camera is a genuinely dropped token AND "
+    print("[verdict] ACCEPTED: the absent camera(s) are genuinely dropped tokens AND "
           "the policy's actions differ from the black-image control. The abs-* "
           "family may run in the campaign.")
     sys.exit(0)
