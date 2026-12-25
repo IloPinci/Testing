@@ -141,9 +141,9 @@ SPHERE_PRESETS: dict[str, List[SphereConfig]] = {
     # Moved right sphere further from target spawn zone (x 0.10-0.20, y -0.20 to -0.10)
     "two_flanking": [
         SphereConfig(xy=(0.20,  0.09), radius=0.025, color=(0.9, 0.45, 0.0),
-                     label="flank_left"),
-        SphereConfig(xy=(0.22, -0.09), radius=0.025, color=(0.6, 0.0,  0.8),
-                     label="flank_right"),
+                    label="flank_left"),
+        SphereConfig(xy=(0.26, -0.04), radius=0.025, color=(0.6, 0.0,  0.8),
+                    label="flank_right"),
     ],
 
     # Three spheres scattered across the workspace - high-clutter condition
@@ -171,9 +171,9 @@ SPHERE_PRESETS: dict[str, List[SphereConfig]] = {
     # Visual-only twins (collision=False)
     "two_flanking_ghost": [
         SphereConfig(xy=(0.20,  0.09), radius=0.025, color=(0.9, 0.45, 0.0),
-                     label="flank_left_ghost", collision=False),
-        SphereConfig(xy=(0.20, -0.09), radius=0.025, color=(0.6, 0.0,  0.8),
-                     label="flank_right_ghost", collision=False),
+                    label="flank_left_ghost", collision=False),
+        SphereConfig(xy=(0.26, -0.04), radius=0.025, color=(0.6, 0.0,  0.8),
+                    label="flank_right_ghost", collision=False),
     ],
     "color_match_ghost": [
         SphereConfig(xy=(0.20,  0.08), radius=0.025, color=(1.0, 0.0, 0.0),
