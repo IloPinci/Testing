@@ -93,6 +93,7 @@ class Target:
 class Scene:
     def __init__(self, w): self.w = w
     def step(self): self.w.step()
+    def reset(self): pass
 
 
 class Cam:
