@@ -139,7 +139,6 @@ def build_command(args, dataset_dir: Path) -> list[str]:
 
     cmd = [
         "lerobot-train",
-        f"--policy.path=lerobot/smolvla_base",
         f"--dataset.repo_id={args.repo_id}",
         f"--dataset.root={dataset_dir}",      # ← local v3.0 root, skips Hub download
         f"--batch_size={args.batch_size}",
@@ -166,7 +165,13 @@ def build_command(args, dataset_dir: Path) -> list[str]:
         resume_cfg = Path(args.resume_from) if args.resume_from else default_cfg
         if not resume_cfg.is_file():
             sys.exit(f"[error] --resume requires train_config.json, not found at: {resume_cfg}")
+
+        # When resuming, do NOT pass --policy.path: the config_path provides the
+        # full training config including the policy path.
         cmd.extend(["--resume=true", f"--config_path={resume_cfg}"])
+    else:
+        cmd.insert(1, "--policy.path=lerobot/smolvla_base")
+
 
     return cmd
 
