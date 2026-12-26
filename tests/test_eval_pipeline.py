@@ -97,7 +97,7 @@ def test_all():
     rr, sr, _ = run("replay_k10", "--n_action_steps", "10", "--episodes", "3,7",
                     "--reference_csv", str(full_csv))
     assert [r["episode"] for r in rr] == ["3", "7"]
-    assert sr["replay_check"]["n_mismatches"] == 0, sr["replay_check"]
+    assert sr["replay_check"]["n_diverged"] == 0, sr["replay_check"]
     print("[ok] replay of episodes 3,7 matches the full run")
 
     # probe: same outcomes, divergence logged (perturbed wrist => nonzero)
