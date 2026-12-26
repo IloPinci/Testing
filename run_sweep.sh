@@ -67,7 +67,9 @@ else
     echo "== Absent-camera verification (pre-flight) =="
     ABSENT_CHECK="$SCRIPT_DIR/verifications/absent_check.py"
     if [ ! -f "$ABSENT_CHECK" ]; then
-        echo "[warn] $ABSENT_CHECK not found, skipping absent-camera verification."
+        echo "[fatal] $ABSENT_CHECK not found. The abs-* conditions cannot be verified."
+        echo "        Set SKIP_ABSENT_CHECK=1 to skip this check and proceed anyway."
+        exit 1
     else
         # Test each abs-* combination used in the sweep
         for absent_combo in "top" "wrist" "context" "wrist,top"; do
@@ -255,7 +257,9 @@ done
 echo ""
 echo "Sweep finished. ${SWEEP_LOG}:"
 column -s, -t "$SWEEP_LOG" 2>/dev/null || cat "$SWEEP_LOG"
-FAILED_COUNT=$(grep -c ',FAILED,\|,SMOKE_FAILED,' "$SWEEP_LOG" || true)
+
+# Count only failures from this invocation (lines added after SWEEP_LOG was created)
+FAILED_COUNT=$(tail -n +2 "$SWEEP_LOG" | grep -c ',FAILED,\|,SMOKE_FAILED,' || true)
 if [ "${FAILED_COUNT:-0}" -gt 0 ]; then
     echo "[warn] ${FAILED_COUNT} run(s) failed -- inspect logs before analysis."
 else
