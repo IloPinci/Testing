@@ -19,7 +19,7 @@ import numpy as np
 #!  Image resolution - single source of truth (training cameras)
 #                                                                           
 IMG_RES     = (256, 256)    # (H, W)  - TRAINING cameras
-WITNESS_RES = (1280, 720)   # (H, W)  - witness cameras (never in dataset)
+WITNESS_RES = (1280, 720)   # (W, H)  - witness cameras (never in dataset); genesis uses (width, height)
 
 
 #                                                                           
@@ -138,12 +138,14 @@ SPHERE_PRESETS: dict[str, List[SphereConfig]] = {
     ],
 
     # Two spheres flanking the typical cube→target corridor
-    # Moved right sphere further from target spawn zone (x 0.10-0.20, y -0.20 to -0.10)
+    # Right sphere at (0.28, -0.09): clears cube spawn area (x 0.20-0.28, y -0.04-0.04)
+    # with min 5cm clearance, and target zone with 8.06cm clearance (>7.5cm needed:
+    # pad radius 5cm + sphere radius 2.5cm)
     "two_flanking": [
         SphereConfig(xy=(0.20,  0.09), radius=0.025, color=(0.9, 0.45, 0.0),
-                    label="flank_left"),
-        SphereConfig(xy=(0.26, -0.04), radius=0.025, color=(0.6, 0.0,  0.8),
-                    label="flank_right"),
+                     label="flank_left"),
+        SphereConfig(xy=(0.28, -0.09), radius=0.025, color=(0.6, 0.0,  0.8),
+                     label="flank_right"),
     ],
 
     # Three spheres scattered across the workspace - high-clutter condition
@@ -168,12 +170,12 @@ SPHERE_PRESETS: dict[str, List[SphereConfig]] = {
                      label="red_match"),
     ],
 
-    # Visual-only twins (collision=False)
+    # Visual-only twins (collision=False) - positions MUST match two_flanking exactly
     "two_flanking_ghost": [
         SphereConfig(xy=(0.20,  0.09), radius=0.025, color=(0.9, 0.45, 0.0),
-                    label="flank_left_ghost", collision=False),
-        SphereConfig(xy=(0.26, -0.04), radius=0.025, color=(0.6, 0.0,  0.8),
-                    label="flank_right_ghost", collision=False),
+                     label="flank_left_ghost", collision=False),
+        SphereConfig(xy=(0.28, -0.09), radius=0.025, color=(0.6, 0.0,  0.8),
+                     label="flank_right_ghost", collision=False),
     ],
     "color_match_ghost": [
         SphereConfig(xy=(0.20,  0.08), radius=0.025, color=(1.0, 0.0, 0.0),
