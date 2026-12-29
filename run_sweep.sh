@@ -258,7 +258,7 @@ echo ""
 echo "Sweep finished. ${SWEEP_LOG}:"
 column -s, -t "$SWEEP_LOG" 2>/dev/null || cat "$SWEEP_LOG"
 
-# Count only failures from this invocation (lines added after SWEEP_LOG was created)
+# Count only failures from this invocation
 FAILED_COUNT=$(tail -n +2 "$SWEEP_LOG" | grep -c ',FAILED,\|,SMOKE_FAILED,' || true)
 if [ "${FAILED_COUNT:-0}" -gt 0 ]; then
     echo "[warn] ${FAILED_COUNT} run(s) failed -- inspect logs before analysis."

@@ -164,8 +164,9 @@ class SO101Oracle:
         self._witness_frames: list[dict] = []
         self._last_qpos:      torch.Tensor | None = None
         self._step_counter:   int = 0
+        self._pending_frame: dict | None = None
 
-    # ── Public API ──────────────────────────────────────────────────────────
+    #    Public API                                                           
 
     def run_episode(self, cube, target_zone, table_height,
                     is_success_fn, check_sub_goals_fn,
@@ -231,38 +232,46 @@ class SO101Oracle:
     def get_witness_frames(self) -> list[dict]:
         return self._witness_frames
 
-    # ── Frame recording ──────────────────────────────────────────────────────
+    #    Frame recording                                                       
 
     def _record_step(self, qpos: torch.Tensor):
-        """Render cameras and store a dataset frame (called every N sim steps)."""
+        """Render cameras and store a dataset frame (called every N sim steps).
+
+        Records observation at the START of each 10-step window (steps 0, 10, 20, ...)
+        and stores the action as the command at the END of that window.
+        This matches the evaluation loop: observe at home pose, then hold action for 10 steps.
+        """
         self._step_counter += 1
-        if self._step_counter % self.cfg.record_every_n_steps != 0:
-            return
         if self.cameras is None:
             return
 
-        frame  = {}
-        # Wrist camera is physically attached to the gripper link and must be
-        # moved to its current attach position before rendering
-        ATTACHED = {"wrist"}
+        n = self.cfg.record_every_n_steps
+        phase = (self._step_counter - 1) % n
 
-        for role, cam in self.cameras.items():
-            if role in ATTACHED:
-                cam.move_to_attach()
-            rgb, _, _, _ = cam.render()
-            cam_key      = _CAM_REMAP.get(role, role)
-            # Apply any blackout perturbation (e.g. zero out this camera stream)
-            rgb          = self.perturbation.apply_blackout(rgb, cam_key)
-            frame[f"observation.images.{cam_key}"] = rgb
+        if phase == 0:
+            # Start of window: capture observation (step 0, 10, 20, ...)
+            frame = {}
+            ATTACHED = {"wrist"}
 
-        # Record the *actual* joint positions as state and the *commanded*
-        # positions as action, so the dataset captures real execution noise
-        actual_qpos = self.robot.get_dofs_position()
-        frame["observation.state"] = actual_qpos[:6].cpu().numpy().astype(np.float32)
-        frame["action"]            = qpos[:6].cpu().numpy().astype(np.float32)
-        frame["task"]              = self.language_instruction
-        self._frames.append(frame)
+            for role, cam in self.cameras.items():
+                if role in ATTACHED:
+                    cam.move_to_attach()
+                rgb, _, _, _ = cam.render()
+                cam_key      = _CAM_REMAP.get(role, role)
+                rgb          = self.perturbation.apply_blackout(rgb, cam_key)
+                frame[f"observation.images.{cam_key}"] = rgb
 
+            actual_qpos = self.robot.get_dofs_position()
+            frame["observation.state"] = actual_qpos[:6].cpu().numpy().astype(np.float32)
+            frame["task"]              = self.language_instruction
+            self._pending_frame = frame
+
+        if phase == n - 1:
+            # End of window: store action (command at step 9, 19, 29, ...)
+            if hasattr(self, "_pending_frame"):
+                self._pending_frame["action"] = qpos[:6].cpu().numpy().astype(np.float32)
+                self._frames.append(self._pending_frame)
+                self._pending_frame = None
         # Witness cameras are only for debugging video; they are never in the dataset
         if self.witness_cameras:
             wf = {}
@@ -273,7 +282,8 @@ class SO101Oracle:
                 wf[w_role] = rgb_w
             self._witness_frames.append(wf)
 
-    # ── Segment execution ────────────────────────────────────────────────────
+
+    #    Segment execution                                                     
 
     def _execute_segment(self, target_cart_pos, gripper_target, settle_steps,
                          prev_qpos, cube, target_zone, table_height,
@@ -375,7 +385,7 @@ class SO101Oracle:
 
         return is_success_fn(cube, target_zone, table_height)
 
-    # ── Waypoint computation ─────────────────────────────────────────────────
+    #    Waypoint computation                                                  
 
     def _compute_waypoints(self, cube_pos, target_pos, table_height):
         """
@@ -594,34 +604,34 @@ def collect_demonstrations(
           f"scene={scene_perturbation.label})\n")
 
     for ep in range(n_episodes):
-        # ── Resolve spawn positions ─────────────────────────────────────────
+        #    Resolve spawn positions                                          
         # Returns fixed coords if cube_position_preset is set, else samples randomly
         cube_xy, target_xy = scene_perturbation.resolve_spawn(rng)
 
-        # ── Reset robot to home pose ────────────────────────────────────────
+        #    Reset robot to home pose                                         
         so101.set_dofs_position(home_pose)
         so101.set_dofs_velocity(np.zeros(so101.n_dofs))
         so101.control_dofs_position(home_pose)
 
-        # ── Reset cube and target zone positions ─────────────────────────────
+        #    Reset cube and target zone positions                              
         cube.set_pos(np.array([cube_xy[0], cube_xy[1], table_height + 0.015]))
         cube.set_quat(np.array([1.0, 0.0, 0.0, 0.0]))
         target_zone.set_pos(np.array([target_xy[0], target_xy[1], table_height + 0.001]))
 
-        # ── Reposition distractor spheres to their configured locations ──────
+        #    Reposition distractor spheres to their configured locations       
         if sphere_entities and sphere_cfgs:
             for entity, cfg_s in zip(sphere_entities, sphere_cfgs):
                 z = table_height + cfg_s.radius
                 entity.set_pos(np.array([cfg_s.xy[0], cfg_s.xy[1], z]))
                 entity.set_quat(np.array([1.0, 0.0, 0.0, 0.0]))
 
-        # ── Settle the scene before the oracle starts ─────────────────────────
+        #    Settle the scene before the oracle starts                          
         for _ in range(20):
             so101.set_dofs_velocity(np.zeros(so101.n_dofs))
             so101.control_dofs_position(home_pose)
             scene.step()
 
-        # ── Run oracle ───────────────────────────────────────────────────────
+        #    Run oracle                                                        
         success = oracle.run_episode(
             cube, target_zone, table_height,
             is_success_fn, check_sub_goals_fn,
@@ -656,7 +666,7 @@ def collect_demonstrations(
         else:
             saved_fail += 1
 
-    # ── Finalize datasets (write meta/info.json, close video writers) ─────────
+    #    Finalize datasets (write meta/info.json, close video writers)          
     print("\n[info] Finalizing dataset …")
     dataset.finalize()
     if fail_dataset is not None:
@@ -667,7 +677,7 @@ def collect_demonstrations(
         if fail_dataset is not None:
             fail_dataset.push_to_hub()
 
-    # ── Write a manifest capturing exactly how this dataset was generated ────
+    #    Write a manifest capturing exactly how this dataset was generated     
     # (M8: reproducibility manifest needs this to exist somewhere; this is
     # the dataset-generation half of it.)
     manifest = {
@@ -685,7 +695,7 @@ def collect_demonstrations(
     import json as _json
     (out_dir / "generation_manifest.json").write_text(_json.dumps(manifest, indent=2))
 
-    print(f"\n{'─' * 50}")
+    print(f"\n{' ' * 50}")
     print(f"Collection complete : {successes}/{n_episodes} "
           f"({successes / max(n_episodes, 1):.1%})")
     print(f"Scene perturbation  : {scene_perturbation.label}")
@@ -695,6 +705,6 @@ def collect_demonstrations(
         print(f"Failures written to : {fail_dir}")
     if witness_cameras:
         print(f"Witness videos      : {witness_dir}")
-    print(f"{'─' * 50}")
+    print(f"{' ' * 50}")
 
     return results
