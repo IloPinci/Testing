@@ -43,6 +43,7 @@ CONDS = {
 def main():
     tmp = Path(tempfile.mkdtemp(prefix="toy_campaign_"))
     os.chdir(tmp)
+    runs_base = os.environ.get("ICRA_RUNS_DIR", "runs")
     import generate_matched_eval_set as g
     pairs = g.generate(40, 1234)
 
@@ -56,15 +57,15 @@ def main():
                 ze.main(["--run_root", "toy", "--checkpoint", "fake", "--matched_eval_set", "matched.json",
                          "--n", "40", "--n_action_steps", k, *extra, *probe])
         print(f"[toy] k={k}: {len(CONDS)} conditions done")
-    analyze_paper.main(["--run_root", "runs/toy"])
-    out = tmp / "runs" / "toy" / "analysis"
+    analyze_paper.main(["--run_root", f"{runs_base}/toy"])
+    out = tmp / runs_base / "toy" / "analysis"
     figs = sorted(p.name for p in (out / "figures").glob("*.png"))
     print(f"[ok] {len(figs)} figures: {figs}")
     for t in ("table_conditions.csv", "table_ol_vs_cl.csv", "table_camera_shapley.csv",
               "table_conditions.tex", "provenance_report.txt"):
         assert (out / t).exists(), t
     # provenance guard: tamper with one summary -> analysis must refuse
-    sp = tmp / "runs/toy/eval/k10/no-top/run_summary.json"
+    sp = tmp / runs_base / "toy/eval/k10/no-top/run_summary.json"
     s = json.loads(sp.read_text()); s["outcome_code_hash"] = "different"; sp.write_text(json.dumps(s))
     try:
         with redirect_stdout(StringIO()):
