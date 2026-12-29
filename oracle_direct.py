@@ -110,8 +110,11 @@ class OracleConfig:
     gripper_close_safe:   float = 0.18           # gripper joint value when grasping
     ik_pos_tol:           float = 1e-4           # IK position convergence tolerance (m)
     ik_rot_tol:           float = 1e-4           # IK rotation convergence tolerance (rad)
-    # Number of settle steps after each waypoint (one entry per segment)
-    settle_steps: list = field(default_factory=lambda: [10, 50, 100, 25, 25, 60])
+    # Number of settle steps after each waypoint (one entry per segment).
+    # Shortened from [10, 50, 100, 25, 25, 60] to reduce near-stationary
+    # observation frames that can confound closed-loop (k=10) evaluation:
+    # at 10Hz recording, 50 steps = 5 frames, 100 steps = 10 frames of "wait".
+    settle_steps: list = field(default_factory=lambda: [10, 20, 30, 15, 15, 20])
     record_every_n_steps: int   = 10             # record a frame once every N sim steps
 
 
