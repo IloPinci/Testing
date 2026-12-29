@@ -564,14 +564,14 @@ def collect_provenance(args) -> dict:
     ckpt = {"path": args.checkpoint}
     p = Path(args.checkpoint)
     if p.is_dir():
-        # Hash model weights, config, and preprocessor/normalizer files.
-        # Normalizer stats changes alter policy outputs without changing weights.
-        for fname in ("model.safetensors", "config.json",
-                      "preprocessor_config.json", "normalizer_stats.json",
-                      "processor_config.json"):
-            fp = p / fname
-            if fp.exists():
-                ckpt[f"sha256_{fname}"] = _sha256_file(fp)[:16]
+        # Hash ALL files in the checkpoint folder. LeRobot uses varying
+        # filenames for preprocessor/normalizer/processor files across
+        # versions (e.g. policy_preprocessor.json,
+        # *_normalizer_processor.safetensors). Hashing everything ensures
+        # no file that affects policy outputs is missed.
+        for fp in sorted(p.iterdir()):
+            if fp.is_file():
+                ckpt[f"sha256_{fp.name}"] = _sha256_file(fp)[:16]
     else:
         ckpt["note"] = "hub id or missing local path; pin a revision for reproducibility"
 
