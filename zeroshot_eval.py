@@ -564,9 +564,14 @@ def collect_provenance(args) -> dict:
     ckpt = {"path": args.checkpoint}
     p = Path(args.checkpoint)
     if p.is_dir():
-        for fname in ("model.safetensors", "config.json"):
-            if (p / fname).exists():
-                ckpt[f"sha256_{fname}"] = _sha256_file(p / fname)[:16]
+        # Hash model weights, config, and preprocessor/normalizer files.
+        # Normalizer stats changes alter policy outputs without changing weights.
+        for fname in ("model.safetensors", "config.json",
+                      "preprocessor_config.json", "normalizer_stats.json",
+                      "processor_config.json"):
+            fp = p / fname
+            if fp.exists():
+                ckpt[f"sha256_{fname}"] = _sha256_file(fp)[:16]
     else:
         ckpt["note"] = "hub id or missing local path; pin a revision for reproducibility"
 
@@ -712,7 +717,8 @@ def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--xml", default=None,
                    help="SO-101 MJCF. Default: <script dir>/../so101_arm/so101_new_calib.xml")
-    p.add_argument("--checkpoint", default="lerobot/smolvla_base")
+    p.add_argument("--checkpoint", required=True,
+                   help="Path to fine-tuned checkpoint. Required - do not evaluate smolvla_base by accident.")
     p.add_argument("--checkpoint_id", default=None,
                    help="Label for this checkpoint (e.g. seed0). Required once you have >1.")
     p.add_argument("--train_seed", type=int, default=None)
