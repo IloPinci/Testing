@@ -642,7 +642,13 @@ def main():
     )
 
     def success_fn(c, tz, th):
-        return is_success(c, tz, th, radius=0.05, min_height=0.005)
+        # Strict success: cube on target and at rest height (not held above pad).
+        cube_pos = c.get_pos()
+        target_pos = tz.get_pos()
+        xy_dist = torch.norm(cube_pos[:2] - target_pos[:2])
+        on_target = xy_dist < 0.05
+        at_rest_height = cube_pos[2] < (th + 0.025)  # rest_max_height from MetricConfig
+        return bool(on_target and at_rest_height)
 
     def sub_goals_fn(robot, c, tz, th, latch=None):
         return check_sub_goals(robot, c, tz, th, radius=0.05, min_height=0.005,
