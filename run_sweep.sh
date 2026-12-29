@@ -74,7 +74,7 @@ else
         # Test each abs-* combination used in the sweep
         for absent_combo in "top" "wrist" "context" "wrist,top"; do
             echo "   Checking absent: $absent_combo"
-            if ! python "$ABSENT_CHECK" --checkpoint "$CKPT_PATH" --absent "$absent_combo" --device cpu; then
+            if ! python "$ABSENT_CHECK" --checkpoint "$CKPT_PATH" --absent "$absent_combo" --device cuda; then
                 echo "[fatal] Absent-camera check FAILED for '$absent_combo'."
                 echo "        The abs-* conditions may be invalid (zero-fill instead of dropped token)."
                 echo "        Set SKIP_ABSENT_CHECK=1 to skip this check and proceed anyway."
