@@ -19,7 +19,7 @@ import numpy as np
 #!  Image resolution - single source of truth (training cameras)
 #                                                                           
 IMG_RES     = (256, 256)    # (H, W)  - TRAINING cameras
-WITNESS_RES = (1280, 720)   # (W, H)  - witness cameras (never in dataset); genesis uses (width, height)
+WITNESS_RES = (640, 480)   # (W, H)  - witness cameras (never in dataset); genesis uses (width, height)
 
 
 #                                                                           
