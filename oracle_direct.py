@@ -608,6 +608,9 @@ def collect_demonstrations(
 
     episode_spawns = []
     for ep in range(n_episodes):
+        # Reset simulation state (matches zeroshot_eval.reset_episode)
+        scene.reset()
+
         #    Resolve spawn positions                                          
         # Returns fixed coords if cube_position_preset is set, else samples randomly
         cube_xy, target_xy = scene_perturbation.resolve_spawn(rng)
