@@ -275,8 +275,9 @@ class SO101Oracle:
                 self._pending_frame["action"] = qpos[:6].cpu().numpy().astype(np.float32)
                 self._frames.append(self._pending_frame)
                 self._pending_frame = None
-        # Witness cameras are only for debugging video; they are never in the dataset
-        if self.witness_cameras:
+        # Witness cameras are only for debugging video; they are never in the dataset.
+        # Render at 10 Hz (phase == 0) to match dataset recording rate.
+        if self.witness_cameras and phase == 0:
             wf = {}
             for w_role, w_cam in self.witness_cameras.items():
                 if "wrist" in w_role:
@@ -284,7 +285,6 @@ class SO101Oracle:
                 rgb_w, _, _, _ = w_cam.render()
                 wf[w_role] = rgb_w
             self._witness_frames.append(wf)
-
 
     #    Segment execution                                                     
 
@@ -606,10 +606,17 @@ def collect_demonstrations(
           f"(fps={fps}, perturbation={perturbation.label}, "
           f"scene={scene_perturbation.label})\n")
 
+    episode_spawns = []
     for ep in range(n_episodes):
         #    Resolve spawn positions                                          
         # Returns fixed coords if cube_position_preset is set, else samples randomly
         cube_xy, target_xy = scene_perturbation.resolve_spawn(rng)
+        episode_spawns.append({
+            "episode": ep,
+            "cube_xy": [float(cube_xy[0]), float(cube_xy[1])],
+            "target_xy": [float(target_xy[0]), float(target_xy[1])],
+            "success": None,  # filled in after run_episode
+        })
 
         #    Reset robot to home pose                                         
         so101.set_dofs_position(home_pose)
@@ -647,6 +654,8 @@ def collect_demonstrations(
         print(f"[{ep + 1:3d}/{n_episodes}] {label}  T={len(frames)}", flush=True)
 
         results.append(success)
+        if episode_spawns and ep < len(episode_spawns):
+            episode_spawns[ep]["success"] = bool(success)
 
         if not frames:
             print("           [warn] no frames recorded — skipping")
@@ -683,6 +692,22 @@ def collect_demonstrations(
     #    Write a manifest capturing exactly how this dataset was generated     
     # (M8: reproducibility manifest needs this to exist somewhere; this is
     # the dataset-generation half of it.)
+    import subprocess as _subprocess
+    try:
+        git_commit = _subprocess.check_output(
+            ["git", "rev-parse", "HEAD"],
+            cwd=Path(__file__).resolve().parent,
+            stderr=_subprocess.DEVNULL,
+        ).decode().strip()
+        git_dirty = bool(_subprocess.check_output(
+            ["git", "status", "--porcelain"],
+            cwd=Path(__file__).resolve().parent,
+            stderr=_subprocess.DEVNULL,
+        ).decode().strip())
+    except Exception:
+        git_commit = None
+        git_dirty = None
+
     manifest = {
         "seed": seed,
         "n_episodes_requested": n_episodes,
@@ -694,6 +719,15 @@ def collect_demonstrations(
         "fps": fps,
         "img_h": img_h,
         "img_w": img_w,
+        # Provenance: code version that generated this dataset
+        "git_commit": git_commit,
+        "git_dirty": git_dirty,
+        "oracle_config": {
+            "settle_steps": list(oracle_cfg.settle_steps) if (oracle_cfg := getattr(so101, '_oracle_cfg', None)) else None,
+            "record_every_n_steps": 10,
+        },
+        # Per-episode spawn positions for replay testing
+        "episode_spawns": episode_spawns if (episode_spawns := getattr(collect_demonstrations, '_last_spawns', None)) else [],
     }
     import json as _json
     (out_dir / "generation_manifest.json").write_text(_json.dumps(manifest, indent=2))
