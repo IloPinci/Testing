@@ -114,7 +114,7 @@ class OracleConfig:
     # Shortened from [10, 50, 100, 25, 25, 60] to reduce near-stationary
     # observation frames that can confound closed-loop (k=10) evaluation:
     # at 10Hz recording, 50 steps = 5 frames, 100 steps = 10 frames of "wait".
-    settle_steps: list = field(default_factory=lambda: [10, 20, 30, 15, 15, 20])
+    settle_steps: list = field(default_factory=lambda: [10, 50, 100, 25, 25, 60])
     record_every_n_steps: int   = 10             # record a frame once every N sim steps
 
 
