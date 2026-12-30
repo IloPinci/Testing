@@ -725,12 +725,9 @@ def collect_demonstrations(
         # Provenance: code version that generated this dataset
         "git_commit": git_commit,
         "git_dirty": git_dirty,
-        "oracle_config": {
-            "settle_steps": list(oracle_cfg.settle_steps) if (oracle_cfg := getattr(so101, '_oracle_cfg', None)) else None,
-            "record_every_n_steps": 10,
-        },
         # Per-episode spawn positions for replay testing
-        "episode_spawns": episode_spawns if (episode_spawns := getattr(collect_demonstrations, '_last_spawns', None)) else [],
+        # (episode_spawns list is built in the collection loop above)
+        "episode_spawns": episode_spawns,
     }
     import json as _json
     (out_dir / "generation_manifest.json").write_text(_json.dumps(manifest, indent=2))
